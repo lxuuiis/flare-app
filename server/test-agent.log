@@ -1,0 +1,103 @@
+[2026-04-18T13:08:38.388Z] [AGENT] Flare QA Agent started — interval 10 min
+[2026-04-18T13:08:38.390Z] [AGENT] Log file: /Users/louismusolff/Social media/server/test-agent.log
+[2026-04-18T13:08:38.390Z] [RUN] ═══════════════════════════════════════════════════
+[2026-04-18T13:08:38.391Z] [RUN] 🚀 Starting test run  (http://localhost:3001)
+[2026-04-18T13:08:38.391Z] [RUN] ═══════════════════════════════════════════════════
+[2026-04-18T13:08:38.403Z] [PASS] ✅  404 handler › unknown route – 404
+[2026-04-18T13:08:38.512Z] [PASS] ✅  Auth › Register – 201
+[2026-04-18T13:08:38.512Z] [PASS] ✅  Auth › Register – returns token
+[2026-04-18T13:08:38.512Z] [PASS] ✅  Auth › Register – returns user id
+[2026-04-18T13:08:38.619Z] [PASS] ✅  Auth › Login valid – 200
+[2026-04-18T13:08:38.619Z] [PASS] ✅  Auth › Login valid – returns token
+[2026-04-18T13:08:38.724Z] [PASS] ✅  Auth › Login invalid – 401
+[2026-04-18T13:08:38.725Z] [PASS] ✅  Auth › Register short password – 400
+[2026-04-18T13:08:38.726Z] [PASS] ✅  Auth › Login missing fields – 400
+[2026-04-18T13:08:38.728Z] [PASS] ✅  Auth › Register duplicate – 409
+[2026-04-18T13:08:38.729Z] [PASS] ✅  Auth guard › GET /api/friends – 401
+[2026-04-18T13:08:38.730Z] [PASS] ✅  Auth guard › GET /api/groups – 401
+[2026-04-18T13:08:38.731Z] [PASS] ✅  Auth guard › GET /api/messages?group_id=1 – 401
+[2026-04-18T13:08:38.732Z] [PASS] ✅  Spots › GET /api/spots – 200
+[2026-04-18T13:08:38.732Z] [PASS] ✅  Spots › GET returns array
+[2026-04-18T13:08:38.735Z] [FAIL] ❌  Spots › POST create – 201 — status=500
+[2026-04-18T13:08:38.736Z] [PASS] ✅  Friends › GET list – 200
+[2026-04-18T13:08:38.736Z] [PASS] ✅  Friends › list has friends key
+[2026-04-18T13:08:38.738Z] [PASS] ✅  Friends › search – 200
+[2026-04-18T13:08:38.739Z] [PASS] ✅  Friends › request missing params – 400
+[2026-04-18T13:08:38.740Z] [PASS] ✅  Groups › GET list – 200
+[2026-04-18T13:08:38.742Z] [FAIL] ❌  Groups › POST create – 201 — status=500
+[2026-04-18T13:08:38.743Z] [PASS] ✅  Groups › create without name – 400
+[2026-04-18T13:08:38.744Z] [PASS] ✅  Messages › GET DM – 200 or 404
+[2026-04-18T13:08:38.745Z] [PASS] ✅  Messages › GET without group_id – 400
+[2026-04-18T13:08:38.746Z] [PASS] ✅  Users › GET own profile – 200
+[2026-04-18T13:08:38.747Z] [PASS] ✅  Users › GET missing user – 404
+[2026-04-18T13:08:38.747Z] [PASS] ✅  Users › GET invalid id – 400
+[2026-04-18T13:08:38.761Z] [CLEAN] 🗑️  Deleted test user "qa_1776517718390" from DB
+[2026-04-18T13:08:38.762Z] [RUN] ───────────────────────────────────────────────────
+[2026-04-18T13:08:38.762Z] [RUN] 📊 Results: 26 passed, 2 failed
+[2026-04-18T13:08:38.762Z] [RUN] ⚠️  Failed tests:
+[2026-04-18T13:08:38.762Z] [RUN]    • Spots › POST create – 201  → status=500
+[2026-04-18T13:08:38.762Z] [RUN]    • Groups › POST create – 201  → status=500
+[2026-04-18T13:08:38.762Z] [RUN] ═══════════════════════════════════════════════════
+
+[2026-04-18T13:10:15.284Z] [AGENT] Flare QA Agent started — interval 10 min
+[2026-04-18T13:10:15.287Z] [AGENT] Log file: /Users/louismusolff/Social media/server/test-agent.log
+[2026-04-18T13:10:15.288Z] [RUN] ═══════════════════════════════════════════════════
+[2026-04-18T13:10:15.288Z] [RUN] 🚀 Starting test run  (http://localhost:3001)
+[2026-04-18T13:10:15.288Z] [RUN] ═══════════════════════════════════════════════════
+[2026-04-18T13:10:15.312Z] [PASS] ✅  404 handler › unknown route – 404
+[2026-04-18T13:10:15.438Z] [PASS] ✅  Auth › Register – 201
+[2026-04-18T13:10:15.438Z] [PASS] ✅  Auth › Register – returns token
+[2026-04-18T13:10:15.439Z] [PASS] ✅  Auth › Register – returns user id
+[2026-04-18T13:10:15.549Z] [PASS] ✅  Auth › Login valid – 200
+[2026-04-18T13:10:15.549Z] [PASS] ✅  Auth › Login valid – returns token
+[2026-04-18T13:10:15.656Z] [PASS] ✅  Auth › Login invalid – 401
+[2026-04-18T13:10:15.661Z] [PASS] ✅  Auth › Register short password – 400
+[2026-04-18T13:10:15.662Z] [PASS] ✅  Auth › Login missing fields – 400
+[2026-04-18T13:10:15.663Z] [PASS] ✅  Auth › Register duplicate – 409
+[2026-04-18T13:10:15.665Z] [PASS] ✅  Auth guard › GET /api/friends – 401
+[2026-04-18T13:10:15.666Z] [PASS] ✅  Auth guard › GET /api/groups – 401
+[2026-04-18T13:10:15.667Z] [PASS] ✅  Auth guard › GET /api/messages?group_id=1 – 401
+[2026-04-18T13:10:15.670Z] [PASS] ✅  Spots › GET /api/spots – 200
+[2026-04-18T13:10:15.670Z] [PASS] ✅  Spots › GET returns array
+[2026-04-18T13:10:15.672Z] [PASS] ✅  Spots › POST create – 201
+[2026-04-18T13:10:15.673Z] [PASS] ✅  Spots › GET by id – 200
+[2026-04-18T13:10:15.675Z] [PASS] ✅  Friends › GET list – 200
+[2026-04-18T13:10:15.675Z] [PASS] ✅  Friends › list has friends key
+[2026-04-18T13:10:15.676Z] [PASS] ✅  Friends › search – 200
+[2026-04-18T13:10:15.677Z] [PASS] ✅  Friends › request missing params – 400
+[2026-04-18T13:10:15.679Z] [PASS] ✅  Groups › GET list – 200
+[2026-04-18T13:10:15.680Z] [PASS] ✅  Groups › POST create – 201
+[2026-04-18T13:10:15.681Z] [PASS] ✅  Groups › create without name – 400
+[2026-04-18T13:10:15.683Z] [PASS] ✅  Messages › GET DM – 200 or 404
+[2026-04-18T13:10:15.684Z] [PASS] ✅  Messages › GET group msgs – 200
+[2026-04-18T13:10:15.686Z] [PASS] ✅  Messages › POST send – 201
+[2026-04-18T13:10:15.686Z] [PASS] ✅  Messages › GET without group_id – 400
+[2026-04-18T13:10:15.687Z] [PASS] ✅  Users › GET own profile – 200
+[2026-04-18T13:10:15.687Z] [PASS] ✅  Users › GET missing user – 404
+[2026-04-18T13:10:15.687Z] [PASS] ✅  Users › GET invalid id – 400
+[2026-04-18T13:10:15.695Z] [CLEAN] 🗑️  Deleted test user "qa_1776517815288" from DB
+[2026-04-18T13:10:15.696Z] [RUN] ───────────────────────────────────────────────────
+[2026-04-18T13:10:15.696Z] [RUN] 📊 Results: 31 passed, 0 failed
+[2026-04-18T13:10:15.696Z] [RUN] 🎉 All tests passed!
+[2026-04-18T13:10:15.696Z] [RUN] ═══════════════════════════════════════════════════
+
+[2026-04-18T13:20:15.697Z] [RUN] ═══════════════════════════════════════════════════
+[2026-04-18T13:20:15.700Z] [RUN] 🚀 Starting test run  (http://localhost:3001)
+[2026-04-18T13:20:15.700Z] [RUN] ═══════════════════════════════════════════════════
+[2026-04-18T13:20:15.707Z] [PASS] ✅  404 handler › unknown route – 404
+[2026-04-18T13:20:15.832Z] [PASS] ✅  Auth › Register – 201
+[2026-04-18T13:20:15.832Z] [PASS] ✅  Auth › Register – returns token
+[2026-04-18T13:20:15.832Z] [PASS] ✅  Auth › Register – returns user id
+[2026-04-18T13:20:15.940Z] [PASS] ✅  Auth › Login valid – 200
+[2026-04-18T13:20:15.941Z] [PASS] ✅  Auth › Login valid – returns token
+[2026-04-18T13:20:16.046Z] [PASS] ✅  Auth › Login invalid – 401
+[2026-04-18T13:20:16.048Z] [PASS] ✅  Auth › Register short password – 400
+[2026-04-18T13:20:16.049Z] [PASS] ✅  Auth › Login missing fields – 400
+[2026-04-18T13:20:16.050Z] [PASS] ✅  Auth › Register duplicate – 409
+[2026-04-18T13:20:16.051Z] [PASS] ✅  Auth guard › GET /api/friends – 401
+[2026-04-18T13:20:16.051Z] [PASS] ✅  Auth guard › GET /api/groups – 401
+[2026-04-18T13:20:16.052Z] [PASS] ✅  Auth guard › GET /api/messages?group_id=1 – 401
+[2026-04-18T13:20:16.054Z] [PASS] ✅  Spots › GET /api/spots – 200
+[2026-04-18T13:20:16.054Z] [PASS] ✅  Spots › GET returns array
+[2026-04-18T13:20:16.056Z] [PASS] ✅  Spots › POST create – 201
+[2026-04-18T13:20:16.058Z] [PASS] ✅  Spots › GET by id – 200

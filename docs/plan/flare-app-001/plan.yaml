@@ -1,0 +1,219 @@
+plan_id: flare-app-001
+plan_path: docs/plan/flare-app-001/plan.yaml
+objective: "Build Flare — location-based social media app (React Native + Expo Router + Express.js + SQLite)"
+complexity: complex
+app_name: Flare
+primary_color: "#FF6B35"
+bg_color: "#0A0A0A"
+card_color: "#1A1A1A"
+
+tasks:
+  # ─── WAVE 1: Foundation ────────────────────────────────────────────────────
+  - id: t01
+    title: "Config files: package.json, app.json, babel.config.js"
+    wave: 1
+    agent: gem-implementer
+    status: completed
+    dependencies: []
+    files:
+      - package.json
+      - app.json
+      - babel.config.js
+      - .gitignore
+
+  - id: t02
+    title: "Server config: server/package.json + server/schema.sql"
+    wave: 1
+    agent: gem-implementer
+    status: completed
+    dependencies: []
+    files:
+      - server/package.json
+      - server/schema.sql
+
+  # ─── WAVE 2: Server DB + API ───────────────────────────────────────────────
+  - id: t03
+    title: "server/db.js — better-sqlite3 singleton + seed data"
+    wave: 2
+    agent: gem-implementer
+    status: pending
+    dependencies: [t02]
+    files:
+      - server/db.js
+
+  - id: t04
+    title: "server/index.js — Express app entry point"
+    wave: 2
+    agent: gem-implementer
+    status: pending
+    dependencies: [t02]
+    files:
+      - server/index.js
+      - server/middleware/auth.js
+
+  - id: t05
+    title: "server/routes/auth.js — login + register"
+    wave: 2
+    agent: gem-implementer
+    status: pending
+    dependencies: [t02]
+    files:
+      - server/routes/auth.js
+
+  - id: t06
+    title: "server/routes/spots.js — spots CRUD + likes + comments"
+    wave: 2
+    agent: gem-implementer
+    status: pending
+    dependencies: [t02]
+    files:
+      - server/routes/spots.js
+
+  - id: t07
+    title: "server/routes/groups+messages+friends+users"
+    wave: 2
+    agent: gem-implementer
+    status: pending
+    dependencies: [t02]
+    files:
+      - server/routes/groups.js
+      - server/routes/messages.js
+      - server/routes/friends.js
+      - server/routes/users.js
+
+  # ─── WAVE 3: Mobile Foundation ─────────────────────────────────────────────
+  - id: t08
+    title: "utils/api.js + context/AuthContext.js"
+    wave: 3
+    agent: gem-implementer
+    status: pending
+    dependencies: [t01]
+    files:
+      - utils/api.js
+      - context/AuthContext.js
+
+  - id: t09
+    title: "context/SpotsContext.js + context/ChatContext.js"
+    wave: 3
+    agent: gem-implementer
+    status: pending
+    dependencies: [t08]
+    files:
+      - context/SpotsContext.js
+      - context/ChatContext.js
+
+  # ─── WAVE 4: Navigation + Auth Screen ─────────────────────────────────────
+  - id: t10
+    title: "app/_layout.js + app/(tabs)/_layout.js"
+    wave: 4
+    agent: gem-implementer
+    status: pending
+    dependencies: [t08, t09]
+    files:
+      - app/_layout.js
+      - app/(tabs)/_layout.js
+
+  - id: t11
+    title: "app/auth.js — Login/Register screen"
+    wave: 4
+    agent: gem-implementer
+    status: pending
+    dependencies: [t08]
+    files:
+      - app/auth.js
+
+  # ─── WAVE 5: Tab Screens ───────────────────────────────────────────────────
+  - id: t12
+    title: "app/(tabs)/index.js — Map tab"
+    wave: 5
+    agent: gem-implementer
+    status: pending
+    dependencies: [t10]
+    files:
+      - app/(tabs)/index.js
+
+  - id: t13
+    title: "app/(tabs)/discover.js — Swipe/Discover tab"
+    wave: 5
+    agent: gem-implementer
+    status: pending
+    dependencies: [t10]
+    files:
+      - app/(tabs)/discover.js
+      - components/SwipeCard.js
+
+  - id: t14
+    title: "app/(tabs)/add.js — Camera/Add post tab"
+    wave: 5
+    agent: gem-implementer
+    status: pending
+    dependencies: [t10]
+    files:
+      - app/(tabs)/add.js
+
+  - id: t15
+    title: "app/(tabs)/chat.js — Chat list tab"
+    wave: 5
+    agent: gem-implementer
+    status: pending
+    dependencies: [t10]
+    files:
+      - app/(tabs)/chat.js
+
+  - id: t16
+    title: "app/(tabs)/profile.js — Profile tab"
+    wave: 5
+    agent: gem-implementer
+    status: pending
+    dependencies: [t10]
+    files:
+      - app/(tabs)/profile.js
+      - components/SpotCard.js
+
+  # ─── WAVE 6: Stack Screens ─────────────────────────────────────────────────
+  - id: t17
+    title: "app/post/[id].js — Post detail screen"
+    wave: 6
+    agent: gem-implementer
+    status: pending
+    dependencies: [t12, t16]
+    files:
+      - app/post/[id].js
+
+  - id: t18
+    title: "app/friends.js — Friends screen"
+    wave: 6
+    agent: gem-implementer
+    status: pending
+    dependencies: [t10]
+    files:
+      - app/friends.js
+
+  - id: t19
+    title: "app/chat/[id].js + app/dm/[id].js — Chat screens"
+    wave: 6
+    agent: gem-implementer
+    status: pending
+    dependencies: [t15]
+    files:
+      - app/chat/[id].js
+      - app/dm/[id].js
+
+  - id: t20
+    title: "app/navigate/[id].js — Navigation screen"
+    wave: 6
+    agent: gem-implementer
+    status: pending
+    dependencies: [t12]
+    files:
+      - app/navigate/[id].js
+
+plan_metrics:
+  total_tasks: 20
+  waves: 6
+  wave_1_task_count: 2
+  wave_2_task_count: 5
+  wave_3_task_count: 2
+  wave_4_task_count: 2
+  wave_5_task_count: 5
+  wave_6_task_count: 4

@@ -1,0 +1,1157 @@
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import {
+  View,
+  Text,
+  ScrollView,
+  StyleSheet,
+  TouchableOpacity,
+  FlatList,
+  TextInput,
+  Modal,
+  Alert,
+  RefreshControl,
+  Image,
+  Dimensions,
+  Animated,
+} from 'react-native';
+import { PanGestureHandler, State } from 'react-native-gesture-handler';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as ImagePicker from 'expo-image-picker';
+import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { useAuth } from '../../context/AuthContext';
+import { useSpots } from '../../context/SpotsContext';
+import SpotCard from '../../components/SpotCard';
+import { apiFetch } from '../../utils/api';
+import { LinearGradient } from 'expo-linear-gradient';
+
+const { width } = Dimensions.get('window');
+const CARD_GAP = 10;
+const CARD_WIDTH = (width - 32 - CARD_GAP) / 2;
+
+const EMOJI_OPTIONS = ['🔥', '✨', '🎯', '🌊', '🌙', '💫', '⚡', '🦁', '🐺', '🦊', '🎨', '🎭', '👑', '💎', '🌈'];
+
+const STREAK_MILESTONES = [
+  { days: 3, emoji: '🔥', label: '3d' },
+  { days: 7, emoji: '⚡', label: '7d' },
+  { days: 14, emoji: '💥', label: '14d' },
+  { days: 30, emoji: '👑', label: '30d' },
+  { days: 100, emoji: '🌟', label: '100d' },
+];
+
+const EXPLORER_MILESTONES = [
+  { score: 0, label: '🌱 Newbie' },
+  { score: 100, label: '🧭 Explorer' },
+  { score: 250, label: '🗺️ Pathfinder' },
+  { score: 500, label: '🏕️ Trailblazer' },
+  { score: 1000, label: '🌍 Legend' },
+  { score: 2500, label: '⭐ Icon' },
+];
+
+function getExplorerRank(score) {
+  let currentIdx = 0;
+  for (let i = 0; i < EXPLORER_MILESTONES.length - 1; i++) {
+    if (score >= EXPLORER_MILESTONES[i].score) currentIdx = i;
+  }
+  const current = EXPLORER_MILESTONES[currentIdx];
+  if (currentIdx === EXPLORER_MILESTONES.length - 1) {
+    return { current, next: null, progress: 1 };
+  }
+  const next = EXPLORER_MILESTONES[currentIdx + 1];
+  const progress = (score - current.score) / (next.score - current.score);
+  return { current, next, progress };
+}
+
+export default function ProfileScreen() {
+  const router = useRouter();
+  const { user, logout, updateUser } = useAuth();
+  const { spots, refreshSpots } = useSpots();
+
+  const [editMode, setEditMode] = useState(false);
+  const [displayName, setDisplayName] = useState(user?.display_name ?? '');
+  const [bio, setBio] = useState(user?.bio ?? '');
+  const [selectedEmoji, setSelectedEmoji] = useState(user?.avatar_emoji ?? '🔥');
+  const [refreshing, setRefreshing] = useState(false);
+  const [activeTab, setActiveTab] = useState('posts');
+  const [friendCount, setFriendCount] = useState(0);
+
+  const [avatarUri, setAvatarUri] = useState(null);
+  const [settingsVisible, setSettingsVisible] = useState(false);
+  const [userStats, setUserStats] = useState({ streak_count: 0, explorer_score: 0 });
+  const [isPrivate, setIsPrivate] = useState(user?.is_private === 1);
+  const explorerProgressAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (user?.id) {
+      AsyncStorage.getItem(`avatarUri_${user.id}`)
+        .then((uri) => { if (uri) setAvatarUri(uri); })
+        .catch(() => {});
+    }
+  }, [user?.id]);
+
+  const handleSwipeBack = useCallback(({ nativeEvent }) => {
+    if (editMode) return;
+    if (
+      nativeEvent.state === State.END &&
+      nativeEvent.translationX < -60 &&
+      Math.abs(nativeEvent.translationY) < 120 &&
+      nativeEvent.velocityX < -80
+    ) {
+      router.replace('/');
+    }
+  }, [editMode, router]);
+
+  async function pickImage() {
+    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (status !== 'granted') {
+      Alert.alert('Permission needed', 'Please allow photo access in Settings.');
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.8,
+    });
+    if (!result.canceled && result.assets?.[0]?.uri) {
+      setAvatarUri(result.assets[0].uri);
+    }
+  }
+
+  const userSpots = spots.filter((s) => s.user_id === user?.id);
+  const totalLikes = userSpots.reduce((sum, s) => sum + (s.like_count ?? 0), 0);
+
+  useEffect(() => {
+    if (user?.id) {
+      apiFetch(`/friends?userId=${user.id}`)
+        .then((data) => setFriendCount((data.friends ?? data)?.length ?? 0))
+        .catch(() => {});
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (user?.id) {
+      apiFetch(`/users/${user.id}`)
+        .then((data) => {
+          const u = data.user ?? data;
+          setUserStats({
+            streak_count: u.streak_count ?? 0,
+            explorer_score: u.explorer_score ?? 0,
+          });
+        })
+        .catch(() => {});
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    const { progress } = getExplorerRank(userStats.explorer_score);
+    Animated.timing(explorerProgressAnim, {
+      toValue: progress,
+      duration: 800,
+      useNativeDriver: false,
+    }).start();
+  }, [userStats.explorer_score]);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    await refreshSpots();
+    setRefreshing(false);
+  }, [refreshSpots]);
+
+  async function handleTogglePrivacy() {
+    const newValue = !isPrivate;
+    setIsPrivate(newValue);
+    try {
+      await apiFetch(`/users/${user.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ is_private: newValue ? 1 : 0 }),
+      });
+    } catch {
+      setIsPrivate(!newValue);
+    }
+  }
+
+  function handleSettings() {
+    setSettingsVisible(true);
+  }
+
+  async function handleSaveProfile() {
+    try {
+      const data = await apiFetch(`/users/${user.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          display_name: displayName,
+          bio,
+          avatar_emoji: selectedEmoji,
+        }),
+      });
+      updateUser(data.user ?? { display_name: displayName, bio, avatar_emoji: selectedEmoji });
+      if (user?.id && avatarUri) {
+        await AsyncStorage.setItem(`avatarUri_${user.id}`, avatarUri);
+      }
+      setEditMode(false);
+    } catch {
+      Alert.alert('Error', 'Failed to save profile. Please try again.');
+    }
+  }
+
+  const ACHIEVEMENTS = [
+    { id: 1, title: 'First Flare', desc: 'Posted your first spot', emoji: '🔥', unlocked: userSpots.length > 0 },
+    { id: 2, title: 'Explorer', desc: 'Visited 5 different places', emoji: '🧭', unlocked: userSpots.length >= 5 },
+    { id: 3, title: 'Social Butterfly', desc: 'Made 3 friends', emoji: '🦋', unlocked: false },
+    { id: 4, title: 'Foodie', desc: 'Posted 3 food spots', emoji: '🍔', unlocked: userSpots.filter((s) => s.category === 'food').length >= 3 },
+    { id: 5, title: 'Artist', desc: 'Posted 3 art spots', emoji: '🎨', unlocked: userSpots.filter((s) => s.category === 'art').length >= 3 },
+    { id: 6, title: 'Night Owl', desc: 'Posted after midnight', emoji: '🦉', unlocked: false },
+  ];
+
+  function renderSpot({ item, index }) {
+    const isLeft = index % 2 === 0;
+    return (
+      <SpotCard
+        spot={item}
+        onPress={() => router.push('/post/' + item.id)}
+        style={[styles.spotCard, isLeft ? { marginRight: CARD_GAP / 2 } : { marginLeft: CARD_GAP / 2 }]}
+      />
+    );
+  }
+
+  return (
+    <PanGestureHandler onHandlerStateChange={handleSwipeBack} activeOffsetX={[-15, 999]} failOffsetY={[-80, 80]}>
+    <View style={styles.container}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#7C3AED" />}
+      >
+        {/* Header */}
+        <View style={styles.header}>
+          <LinearGradient
+            colors={['rgba(109,40,217,0.1)', 'transparent']}
+            style={styles.headerGradient}
+            pointerEvents="none"
+          />
+          <TouchableOpacity style={styles.settingsBtn} onPress={handleSettings}>
+            <Ionicons name="settings-outline" size={24} color="#A1A1B5" />
+          </TouchableOpacity>
+
+          {/* Avatar */}
+          <TouchableOpacity style={styles.avatarWrapper} onPress={() => setEditMode(true)} activeOpacity={0.85}>
+            {avatarUri ? (
+              <Image source={{ uri: avatarUri }} style={styles.avatarImage} />
+            ) : (
+              <Text style={styles.avatarEmoji}>{user?.avatar_emoji ?? '🔥'}</Text>
+            )}
+            <View style={styles.avatarEditBadge}>
+              <Ionicons name="camera" size={14} color="#fff" />
+            </View>
+          </TouchableOpacity>
+
+          {/* Name & username */}
+          <Text style={styles.displayName}>{user?.display_name ?? user?.username ?? 'User'}</Text>
+          <Text style={styles.username}>@{user?.username ?? ''}</Text>
+
+          {/* Bio */}
+          {user?.bio ? (
+            <Text style={styles.bio} numberOfLines={2}>{user.bio}</Text>
+          ) : null}
+
+          {/* Friend code badge */}
+          {user?.friend_code ? (
+            <View style={styles.friendCodeBadge}>
+              <Text style={styles.friendCodeText}>🔗 {user.friend_code}</Text>
+            </View>
+          ) : null}
+
+          {/* Stats */}
+          <View style={styles.statsCard}>
+            <View style={styles.statItem}>
+              <Text style={styles.statNumber}>{userSpots.length}</Text>
+              <Text style={styles.statLabel}>Posts</Text>
+            </View>
+            <View style={styles.statDivider} />
+            <View style={styles.statItem}>
+              <Text style={styles.statNumber}>{friendCount}</Text>
+              <Text style={styles.statLabel}>Friends</Text>
+            </View>
+            <View style={styles.statDivider} />
+            <View style={styles.statItem}>
+              <Text style={styles.statNumber}>{totalLikes}</Text>
+              <Text style={styles.statLabel}>Likes</Text>
+            </View>
+          </View>
+
+          {/* Action buttons */}
+          <View style={styles.actionRow}>
+            <TouchableOpacity style={styles.editBtn} onPress={() => setEditMode(true)}>
+              <Text style={styles.editBtnText}>Edit Profile</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.friendsBtn} onPress={() => router.push('/friends')}>
+              <Ionicons name="people" size={18} color="#8B5CF6" />
+              <Text style={styles.friendsBtnText}>Friends</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* Tab toggle */}
+        <View style={styles.tabRow}>
+          <TouchableOpacity
+            style={[styles.tabBtn, activeTab === 'posts' && styles.tabBtnActive]}
+            onPress={() => setActiveTab('posts')}
+          >
+            <Text style={[styles.tabBtnText, activeTab === 'posts' && styles.tabBtnTextActive]}>Posts</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.tabBtn, activeTab === 'streak' && styles.tabBtnActive]}
+            onPress={() => setActiveTab('streak')}
+          >
+            <Text style={[styles.tabBtnText, activeTab === 'streak' && styles.tabBtnTextActive]}>Streak</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.tabBtn, activeTab === 'achievements' && styles.tabBtnActive]}
+            onPress={() => setActiveTab('achievements')}
+          >
+            <Text style={[styles.tabBtnText, activeTab === 'achievements' && styles.tabBtnTextActive]}>Badges</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Posts tab */}
+        {activeTab === 'posts' && (
+          <View style={styles.postsContainer}>
+            {userSpots.length === 0 ? (
+              <View style={styles.emptyState}>
+                <Text style={styles.emptyText}>{'No flares yet 🔥\nPost your first moment!'}</Text>
+              </View>
+            ) : (
+              <FlatList
+                data={userSpots}
+                keyExtractor={(item) => String(item.id)}
+                renderItem={renderSpot}
+                numColumns={2}
+                scrollEnabled={false}
+                columnWrapperStyle={styles.row}
+                contentContainerStyle={{ gap: CARD_GAP }}
+              />
+            )}
+          </View>
+        )}
+
+        {/* Streak tab */}
+        {activeTab === 'streak' && (
+          <View style={styles.streakContainer}>
+            {/* Streak card */}
+            <View style={styles.streakCard}>
+              <Text style={styles.streakFlame}>🔥</Text>
+              <Text style={styles.streakBigCount}>{userStats.streak_count}</Text>
+              <Text style={styles.streakDayLabel}>day streak</Text>
+              {userStats.streak_count > 0 ? (
+                <Text style={styles.streakSubText}>Post every day to keep your streak!</Text>
+              ) : (
+                <Text style={styles.streakCtaText}>Start your streak today!</Text>
+              )}
+            </View>
+
+            {/* Explorer Score card */}
+            {(() => {
+              const rank = getExplorerRank(userStats.explorer_score);
+              return (
+                <View style={styles.explorerCard}>
+                  <Text style={styles.explorerTitle}>Explorer Score</Text>
+                  <Text style={styles.explorerRankLabel}>{rank.current.label}</Text>
+                  <Text style={styles.explorerScoreText}>{userStats.explorer_score} pts</Text>
+                  <View style={styles.explorerBarBg}>
+                    <Animated.View
+                      style={[
+                        styles.explorerBarFill,
+                        {
+                          width: explorerProgressAnim.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: ['0%', '100%'],
+                          }),
+                          shadowColor: '#7C3AED',
+                          shadowOpacity: 0.7,
+                          shadowRadius: 6,
+                        },
+                      ]}
+                    />
+                  </View>
+                  {rank.next && (
+                    <Text style={styles.explorerNextLabel}>
+                      Next: {rank.next.label} at {rank.next.score} pts
+                    </Text>
+                  )}
+                </View>
+              );
+            })()}
+
+            {/* Streak milestones */}
+            <Text style={styles.milestonesTitle}>Streak Milestones</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.milestonesRow}
+              style={{ marginHorizontal: 16, marginBottom: 16 }}
+            >
+              {STREAK_MILESTONES.map((m) => {
+                const unlocked = userStats.streak_count >= m.days;
+                return (
+                  <View key={m.days} style={styles.milestoneItem}>
+                    <View style={[styles.milestoneBadge, unlocked ? styles.milestoneBadgeUnlocked : styles.milestoneBadgeLocked, unlocked && styles.milestoneBadgeGlow]}>
+                      <Text style={[styles.milestoneEmoji, !unlocked && { opacity: 0.4 }]}>{m.emoji}</Text>
+                      {!unlocked && (
+                        <View style={styles.milestoneLock}>
+                          <Ionicons name="lock-closed" size={10} color="#9CA3AF" />
+                        </View>
+                      )}
+                    </View>
+                    <Text style={styles.milestoneLabel}>{m.label}</Text>
+                  </View>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
+
+        {/* Achievements tab */}
+        {activeTab === 'achievements' && (
+          <View style={styles.achievementsGrid}>
+            {ACHIEVEMENTS.map((a) => (
+              <View
+                key={a.id}
+                style={[styles.achievementCard, !a.unlocked && styles.achievementLocked]}
+              >
+                <View style={{ alignItems: 'center' }}>
+                  <Text style={[styles.achievementEmoji, !a.unlocked && { opacity: 0.4 }]}>{a.emoji}</Text>
+                  {!a.unlocked && (
+                    <View style={styles.lockOverlay}>
+                      <Ionicons name="lock-closed" size={14} color="#9CA3AF" />
+                    </View>
+                  )}
+                </View>
+                <Text style={[styles.achievementTitle, !a.unlocked && { opacity: 0.4 }]} numberOfLines={2}>
+                  {a.title}
+                </Text>
+              </View>
+            ))}
+          </View>
+        )}
+
+        <View style={{ height: 32 }} />
+      </ScrollView>
+
+      {/* Edit Profile Modal */}
+      <Modal visible={editMode} animationType="slide" onRequestClose={() => setEditMode(false)}>
+        <View style={styles.modalContainer}>
+          <View style={styles.modalHeader}>
+            <TouchableOpacity onPress={() => setEditMode(false)}>
+              <Text style={styles.modalCancel}>Cancel</Text>
+            </TouchableOpacity>
+            <Text style={styles.modalTitle}>Edit Profile</Text>
+            <TouchableOpacity onPress={handleSaveProfile}>
+              <Text style={styles.modalSave}>Save</Text>
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView style={styles.modalBody} showsVerticalScrollIndicator={false}>
+            {/* Profile photo */}
+            <Text style={styles.inputLabel}>Profile Photo</Text>
+            <TouchableOpacity style={styles.photoPickerBtn} onPress={pickImage} activeOpacity={0.8}>
+              <View style={styles.photoPickerPreview}>
+                {avatarUri
+                  ? <Image source={{ uri: avatarUri }} style={{ width: 80, height: 80, borderRadius: 40 }} />
+                  : <Text style={{ fontSize: 40 }}>{selectedEmoji}</Text>
+                }
+              </View>
+              <View style={styles.photoPickerLabel}>
+                <Ionicons name="camera-outline" size={20} color="#A855F7" />
+                <Text style={styles.photoPickerText}>{avatarUri ? 'Change Photo' : 'Add Photo'}</Text>
+              </View>
+            </TouchableOpacity>
+
+            {/* Emoji picker */}
+            <Text style={styles.inputLabel}>Avatar Emoji</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.emojiPicker}>
+              {EMOJI_OPTIONS.map((emoji) => (
+                <TouchableOpacity
+                  key={emoji}
+                  style={[styles.emojiOption, selectedEmoji === emoji && styles.emojiOptionSelected]}
+                  onPress={() => setSelectedEmoji(emoji)}
+                >
+                  <Text style={styles.emojiOptionText}>{emoji}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+
+            {/* Display name */}
+            <Text style={styles.inputLabel}>Display Name</Text>
+            <TextInput
+              style={styles.input}
+              value={displayName}
+              onChangeText={setDisplayName}
+              placeholder="Your name"
+              placeholderTextColor="#9CA3AF"
+              maxLength={50}
+            />
+
+            {/* Bio */}
+            <Text style={styles.inputLabel}>Bio</Text>
+            <TextInput
+              style={[styles.input, styles.inputMultiline]}
+              value={bio}
+              onChangeText={setBio}
+              placeholder="Tell people about yourself..."
+              placeholderTextColor="#9CA3AF"
+              multiline
+              numberOfLines={4}
+              maxLength={160}
+            />
+          </ScrollView>
+        </View>
+      </Modal>
+
+        {/* Settings modal */}
+        <Modal visible={settingsVisible} transparent animationType="fade" onRequestClose={() => setSettingsVisible(false)}>
+          <TouchableOpacity style={styles.settingsOverlay} activeOpacity={1} onPress={() => setSettingsVisible(false)}>
+            <TouchableOpacity activeOpacity={1} style={styles.settingsSheet}>
+
+              <View style={styles.settingsHandle} />
+              <View style={styles.settingsUserRow}>
+                {avatarUri
+                  ? <Image source={{ uri: avatarUri }} style={styles.settingsAvatar} />
+                  : <View style={styles.settingsAvatarEmoji}><Text style={{ fontSize: 26 }}>{user?.avatar_emoji ?? '🔥'}</Text></View>
+                }
+                <View>
+                  <Text style={styles.settingsUserName}>{user?.display_name ?? user?.username}</Text>
+                  <Text style={styles.settingsUserSub}>@{user?.username}</Text>
+                </View>
+              </View>
+              <View style={styles.settingsDivider} />
+              <TouchableOpacity style={styles.settingsItem} onPress={() => { setSettingsVisible(false); setEditMode(true); }}>
+                <Ionicons name="person-outline" size={20} color="#FFFFFF" />
+                <Text style={styles.settingsItemText}>Edit Profile</Text>
+                <Ionicons name="chevron-forward" size={16} color="#555" style={{ marginLeft: 'auto' }} />
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.settingsItem} onPress={() => { setSettingsVisible(false); router.push('/friends'); }}>
+                <Ionicons name="people-outline" size={20} color="#FFFFFF" />
+                <Text style={styles.settingsItemText}>Friends</Text>
+                <Ionicons name="chevron-forward" size={16} color="#555" style={{ marginLeft: 'auto' }} />
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.settingsItem} onPress={handleTogglePrivacy}>
+                <Ionicons name={isPrivate ? 'eye-off-outline' : 'eye-outline'} size={20} color="#FFFFFF" />
+                <Text style={styles.settingsItemText}>{isPrivate ? 'Private Profile' : 'Public Profile'}</Text>
+                <View style={[styles.privacyToggle, !isPrivate && styles.privacyToggleOn]}>
+                  <View style={[styles.privacyToggleThumb, !isPrivate && styles.privacyToggleThumbOn]} />
+                </View>
+              </TouchableOpacity>
+              <View style={styles.settingsDivider} />
+              <TouchableOpacity style={styles.settingsItem} onPress={async () => { setSettingsVisible(false); await logout(); router.replace('/auth'); }}>
+                <Ionicons name="log-out-outline" size={20} color="#EF4444" />
+                <Text style={[styles.settingsItemText, styles.logoutText]}>Log Out</Text>
+              </TouchableOpacity>
+            </TouchableOpacity>
+          </TouchableOpacity>
+        </Modal>
+    </View>
+    </PanGestureHandler>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#06060B',
+  },
+  header: {
+    alignItems: 'center',
+    paddingTop: 60,
+    paddingHorizontal: 16,
+    paddingBottom: 8,
+    overflow: 'hidden',
+  },
+  headerGradient: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 200,
+  },
+  settingsBtn: {
+    position: 'absolute',
+    top: 60,
+    right: 16,
+    padding: 4,
+  },
+  avatarWrapper: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    backgroundColor: 'rgba(109,40,217,0.15)',
+    borderWidth: 2,
+    borderColor: '#7C3AED',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+    shadowColor: '#7C3AED',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.5,
+    shadowRadius: 12,
+    elevation: 8,
+  },
+  avatarEmoji: {
+    fontSize: 42,
+  },
+  displayName: {
+    color: '#FFFFFF',
+    fontSize: 22,
+    fontWeight: '900',
+    letterSpacing: -0.5,
+    marginBottom: 4,
+  },
+  username: {
+    color: '#A1A1B5',
+    fontSize: 14,
+    marginBottom: 8,
+  },
+  bio: {
+    color: '#A1A1B5',
+    fontSize: 14,
+    textAlign: 'center',
+    marginBottom: 10,
+    paddingHorizontal: 24,
+  },
+  friendCodeBadge: {
+    backgroundColor: 'rgba(109,40,217,0.15)',
+    borderRadius: 20,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(109,40,217,0.35)',
+  },
+  friendCodeText: {
+    color: '#8B5CF6',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  statsCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#12121F',
+    borderRadius: 20,
+    marginHorizontal: 20,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(109,40,217,0.12)',
+    marginBottom: 16,
+  },
+  statItem: {
+    alignItems: 'center',
+    flex: 1,
+  },
+  statNumber: {
+    color: '#FFFFFF',
+    fontSize: 20,
+    fontWeight: '800',
+  },
+  statLabel: {
+    color: '#A1A1B5',
+    fontSize: 12,
+    marginTop: 2,
+  },
+  statDivider: {
+    width: 1,
+    height: 32,
+    backgroundColor: 'rgba(255,255,255,0.07)',
+  },
+  actionRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 8,
+  },
+  editBtn: {
+    backgroundColor: 'rgba(109,40,217,0.15)',
+    borderWidth: 1,
+    borderColor: 'rgba(109,40,217,0.4)',
+    borderRadius: 22,
+    paddingHorizontal: 18,
+    paddingVertical: 9,
+  },
+  editBtnText: {
+    color: '#8B5CF6',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  friendsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(109,40,217,0.1)',
+    borderRadius: 22,
+    paddingHorizontal: 18,
+    paddingVertical: 9,
+    borderWidth: 1,
+    borderColor: 'rgba(109,40,217,0.3)',
+  },
+  friendsBtnText: {
+    color: '#8B5CF6',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  tabRow: {
+    flexDirection: 'row',
+    marginHorizontal: 16,
+    marginTop: 12,
+    marginBottom: 12,
+    backgroundColor: '#12121F',
+    borderRadius: 16,
+    padding: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(109,40,217,0.1)',
+  },
+  tabBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    alignItems: 'center',
+    borderRadius: 12,
+  },
+  tabBtnActive: {
+    backgroundColor: '#7C3AED',
+    shadowColor: '#7C3AED',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.4,
+    shadowRadius: 8,
+    elevation: 6,
+  },
+  tabBtnText: {
+    color: '#4B4B6A',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  tabBtnTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+  },
+  postsContainer: {
+    paddingHorizontal: 16,
+  },
+  row: {
+    marginBottom: CARD_GAP,
+  },
+  spotCard: {
+    width: CARD_WIDTH,
+  },
+  emptyState: {
+    alignItems: 'center',
+    paddingVertical: 48,
+  },
+  emptyText: {
+    color: '#A1A1B5',
+    fontSize: 15,
+    textAlign: 'center',
+    lineHeight: 24,
+  },
+  achievementsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    paddingHorizontal: 16,
+    gap: 10,
+  },
+  achievementCard: {
+    width: 90,
+    height: 90,
+    backgroundColor: '#12121F',
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(109,40,217,0.12)',
+  },
+  achievementLocked: {
+    backgroundColor: '#0D0D1A',
+    borderColor: 'rgba(255,255,255,0.05)',
+  },
+  achievementEmoji: {
+    fontSize: 32,
+    marginBottom: 4,
+  },
+  lockOverlay: {
+    position: 'absolute',
+    bottom: -2,
+    right: -2,
+  },
+  achievementTitle: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: 'bold',
+    textAlign: 'center',
+  },
+  // Modal styles
+  modalContainer: {
+    flex: 1,
+    backgroundColor: '#06060B',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 60,
+    paddingHorizontal: 16,
+    paddingBottom: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.07)',
+  },
+  modalTitle: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  modalCancel: {
+    color: '#A1A1B5',
+    fontSize: 16,
+  },
+  modalSave: {
+    color: '#8B5CF6',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  modalBody: {
+    flex: 1,
+    paddingHorizontal: 16,
+    paddingTop: 20,
+  },
+  inputLabel: {
+    color: '#A1A1B5',
+    fontSize: 12,
+    fontWeight: '600',
+    marginBottom: 8,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  emojiPicker: {
+    marginBottom: 24,
+  },
+  emojiOption: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: '#12121F',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.07)',
+  },
+  emojiOptionSelected: {
+    backgroundColor: 'rgba(109,40,217,0.15)',
+    borderWidth: 2,
+    borderColor: '#7C3AED',
+  },
+  emojiOptionText: {
+    fontSize: 26,
+  },
+  input: {
+    backgroundColor: '#12121F',
+    color: '#FFFFFF',
+    borderRadius: 14,
+    padding: 14,
+    fontSize: 15,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(109,40,217,0.3)',
+  },
+  inputMultiline: {
+    height: 100,
+    textAlignVertical: 'top',
+  },
+  avatarImage: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+  },
+  avatarEditBadge: {
+    position: 'absolute',
+    bottom: 2,
+    right: 2,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#7C3AED',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: '#06060B',
+  },
+  photoPickerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+    backgroundColor: '#12121F',
+    borderRadius: 14,
+    padding: 16,
+    marginBottom: 24,
+    borderWidth: 1,
+    borderColor: 'rgba(109,40,217,0.2)',
+  },
+  photoPickerPreview: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    backgroundColor: 'rgba(109,40,217,0.15)',
+    borderWidth: 2,
+    borderColor: '#7C3AED',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  photoPickerLabel: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  photoPickerText: {
+    color: '#8B5CF6',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  settingsOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.7)',
+    justifyContent: 'flex-end',
+  },
+  settingsSheet: {
+    backgroundColor: '#0D0D1A',
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingBottom: 40,
+    paddingTop: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(109,40,217,0.2)',
+  },
+  settingsHandle: {
+    width: 36,
+    height: 4,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    borderRadius: 2,
+    alignSelf: 'center',
+    marginBottom: 20,
+  },
+  settingsUserRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    paddingHorizontal: 20,
+    paddingBottom: 16,
+  },
+  settingsAvatar: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+  },
+  settingsAvatarEmoji: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: 'rgba(109,40,217,0.15)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  settingsUserName: {
+    color: '#FFFFFF',
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  settingsUserSub: {
+    color: '#A1A1B5',
+    fontSize: 14,
+    marginTop: 2,
+  },
+  settingsDivider: {
+    height: 1,
+    backgroundColor: 'rgba(255,255,255,0.07)',
+    marginHorizontal: 20,
+    marginVertical: 4,
+  },
+  settingsItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+  },
+  settingsItemText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '500',
+  },
+  logoutText: {
+    color: '#EF4444',
+  },
+  // Streak & Explorer tab
+  streakContainer: {
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    paddingBottom: 8,
+  },
+  streakCard: {
+    backgroundColor: '#12121F',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(109,40,217,0.25)',
+    alignItems: 'center',
+    paddingVertical: 28,
+    paddingHorizontal: 20,
+    marginBottom: 16,
+  },
+  streakFlame: {
+    fontSize: 72,
+    marginBottom: 8,
+  },
+  streakBigCount: {
+    color: '#FFFFFF',
+    fontSize: 48,
+    fontWeight: '800',
+    lineHeight: 56,
+  },
+  streakDayLabel: {
+    color: '#8B5CF6',
+    fontSize: 16,
+    fontWeight: '700',
+    marginTop: 4,
+    marginBottom: 8,
+  },
+  streakSubText: {
+    color: '#A1A1B5',
+    fontSize: 14,
+    textAlign: 'center',
+  },
+  streakCtaText: {
+    color: '#8B5CF6',
+    fontSize: 16,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  explorerCard: {
+    backgroundColor: '#12121F',
+    borderRadius: 20,
+    padding: 20,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(109,40,217,0.12)',
+  },
+  explorerTitle: {
+    color: '#A1A1B5',
+    fontSize: 13,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginBottom: 6,
+  },
+  explorerRankLabel: {
+    color: '#FFFFFF',
+    fontSize: 22,
+    fontWeight: '800',
+    marginBottom: 4,
+  },
+  explorerScoreText: {
+    color: '#8B5CF6',
+    fontSize: 16,
+    fontWeight: '700',
+    marginBottom: 12,
+  },
+  explorerBarBg: {
+    height: 8,
+    backgroundColor: '#1A1A2E',
+    borderRadius: 4,
+    overflow: 'hidden',
+    marginBottom: 8,
+  },
+  explorerBarFill: {
+    height: 8,
+    backgroundColor: '#7C3AED',
+    borderRadius: 4,
+  },
+  explorerNextLabel: {
+    color: '#A1A1B5',
+    fontSize: 12,
+    textAlign: 'right',
+  },
+  milestonesTitle: {
+    color: '#A1A1B5',
+    fontSize: 13,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginHorizontal: 16,
+    marginBottom: 10,
+  },
+  milestonesRow: {
+    gap: 16,
+    paddingHorizontal: 4,
+    paddingBottom: 4,
+  },
+  milestoneItem: {
+    alignItems: 'center',
+    gap: 6,
+  },
+  milestoneBadge: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(109,40,217,0.15)',
+    borderWidth: 2,
+  },
+  milestoneBadgeUnlocked: {
+    borderColor: '#7C3AED',
+  },
+  milestoneBadgeLocked: {
+    borderColor: 'rgba(255,255,255,0.07)',
+    backgroundColor: '#0D0D1A',
+  },
+  milestoneBadgeGlow: {
+    shadowColor: '#7C3AED',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.5,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  milestoneEmoji: {
+    fontSize: 22,
+  },
+  milestoneLabel: {
+    color: '#A1A1B5',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  milestoneLock: {
+    position: 'absolute',
+    bottom: 2,
+    right: 2,
+    backgroundColor: '#0D0D1A',
+    borderRadius: 7,
+    padding: 2,
+  },
+  // Privacy toggle
+  privacyToggle: {
+    marginLeft: 'auto',
+    width: 44,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: 'rgba(255,255,255,0.07)',
+    justifyContent: 'center',
+    paddingHorizontal: 3,
+  },
+  privacyToggleOn: {
+    backgroundColor: '#7C3AED',
+  },
+  privacyToggleThumb: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#4B4B6A',
+  },
+  privacyToggleThumbOn: {
+    backgroundColor: '#FFFFFF',
+    alignSelf: 'flex-end',
+  },
+});

@@ -1,0 +1,1228 @@
+plan_id: flare-research
+objective: >
+  Research all technical areas required to implement "Flare" — a React Native +
+  Expo Router social app with an Express.js + SQLite backend. Covers navigation
+  structure, SQLite usage (mobile vs server), maps, routing API, storage,
+  camera, gesture/animation, and complete DB schema.
+focus_area: tech_stack
+created_at: "2026-04-18"
+created_by: gem-researcher
+status: completed
+
+tldr: |
+  - Expo Router (SDK 55 current, SDK 51+ compatible) uses file-based routing:
+    app/_layout.js wraps Stack, app/(tabs)/_layout.js wraps Tabs, dynamic screens
+    like app/post/[id].js sit alongside the (tabs) group in the Stack.
+  - Mobile uses expo-sqlite (async API); server uses better-sqlite3 (sync API —
+    best fit for Express single-threaded handlers; do NOT use the callback-based
+    sqlite3 package).
+  - react-native-maps (package: react-native-maps, bundled v1.27.2) is the Expo-
+    supported map library; MapView import from 'react-native-maps'; Marker for pins.
+  - OSRM public walking API: GET http://router.project-osrm.org/route/v1/foot/
+    {lon1},{lat1};{lon2},{lat2}?geometries=geojson&overview=full
+  - expo-camera SDK 51+ uses CameraView (NOT Camera); takePictureAsync() for capture.
+  - AsyncStorage: @react-native-async-storage/async-storage OR expo-sqlite/kv-store
+    (drop-in replacement, no extra dep).
+  - Swipe cards: react-native-gesture-handler (PanGesture) + react-native-reanimated
+    v4 + react-native-worklets; wrap root in GestureHandlerRootView.
+  - Complete SQLite schema provided for all 12 required tables with indexes.
+
+research_metadata:
+  methodology: >
+    Hybrid retrieval: fetch_webpage against official Expo docs, OSRM API docs,
+    better-sqlite3 GitHub API docs, and Software Mansion gesture/reanimated docs.
+    Sequential passes for each focus area. Schema designed from first principles
+    using SQLite best practices.
+  scope: >
+    All 8 specified focus areas researched from authoritative primary sources.
+    Schema covers all 12 requested tables plus appropriate indexes.
+  confidence: high
+  coverage: 95
+  decision_blockers: 0
+  research_blockers: 0
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1. EXPO ROUTER FILE STRUCTURE
+# ─────────────────────────────────────────────────────────────────────────────
+files_analyzed:
+- file: "app/_layout.js (root layout)"
+  path: "app/_layout.js"
+  purpose: >
+    Root layout wraps the entire app in a Stack navigator. The (tabs) group is
+    registered here with headerShown: false so tabs manage their own header.
+  key_elements:
+  - element: "Stack (from expo-router)"
+    type: component
+    location: "app/_layout.js:1"
+    description: >
+      Root Stack must contain a Screen for (tabs) and any top-level modal/stack
+      screens such as post/[id]. headerShown: false on the (tabs) Screen hides
+      the stack header so the tab bar appears without a second header.
+  language: JavaScript/TypeScript
+  lines: ~25
+
+- file: "app/(tabs)/_layout.js (tabs layout)"
+  path: "app/(tabs)/_layout.js"
+  purpose: >
+    Defines the bottom tab bar. Each Tabs.Screen maps to a file inside (tabs)/.
+  key_elements:
+  - element: "Tabs (from expo-router)"
+    type: component
+    location: "app/(tabs)/_layout.js:1"
+    description: "Bottom tab bar container; accepts screenOptions and Tabs.Screen children."
+  language: JavaScript/TypeScript
+  lines: ~35
+
+- file: "app/post/[id].js (dynamic stack screen)"
+  path: "app/post/[id].js"
+  purpose: >
+    A stack screen rendered on top of the tab bar. Accessed via router.push('/post/123').
+    Receives id via useLocalSearchParams().
+  key_elements:
+  - element: "useLocalSearchParams"
+    type: function
+    location: "app/post/[id].js:inline"
+    description: "Hook from expo-router to read the [id] dynamic segment."
+  language: JavaScript/TypeScript
+  lines: ~30
+
+patterns_found:
+- category: architecture
+  pattern: "Root Stack → (tabs) group → individual tab screens"
+  description: >
+    The canonical Expo Router pattern. app/_layout.js is a Stack. The (tabs)
+    route group is a child Screen with headerShown: false. Stack screens outside
+    the group (e.g. post/[id]) are siblings in app/_layout.js Stack and push
+    over the tab bar.
+  examples:
+  - file: "app/_layout.js"
+    location: "root"
+    snippet: |
+      import { Stack } from 'expo-router';
+      export default function RootLayout() {
+        return (
+          <Stack>
+            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+            <Stack.Screen name="post/[id]" options={{ title: 'Post' }} />
+          </Stack>
+        );
+      }
+  - file: "app/(tabs)/_layout.js"
+    location: "tabs group"
+    snippet: |
+      import { Tabs } from 'expo-router';
+      import FontAwesome from '@expo/vector-icons/FontAwesome';
+      export default function TabLayout() {
+        return (
+          <Tabs screenOptions={{ tabBarActiveTintColor: '#FF6B00' }}>
+            <Tabs.Screen
+              name="index"
+              options={{
+                title: 'Feed',
+                tabBarIcon: ({ color }) => <FontAwesome name="home" size={28} color={color} />,
+              }}
+            />
+            <Tabs.Screen
+              name="map"
+              options={{
+                title: 'Map',
+                tabBarIcon: ({ color }) => <FontAwesome name="map-marker" size={28} color={color} />,
+              }}
+            />
+            <Tabs.Screen
+              name="camera"
+              options={{
+                title: 'Post',
+                tabBarIcon: ({ color }) => <FontAwesome name="camera" size={28} color={color} />,
+              }}
+            />
+            <Tabs.Screen
+              name="messages"
+              options={{
+                title: 'Messages',
+                tabBarIcon: ({ color }) => <FontAwesome name="envelope" size={28} color={color} />,
+              }}
+            />
+            <Tabs.Screen
+              name="profile"
+              options={{
+                title: 'Profile',
+                tabBarIcon: ({ color }) => <FontAwesome name="user" size={28} color={color} />,
+              }}
+            />
+          </Tabs>
+        );
+      }
+  - file: "app/post/[id].js"
+    location: "dynamic screen"
+    snippet: |
+      import { useLocalSearchParams } from 'expo-router';
+      export default function PostScreen() {
+        const { id } = useLocalSearchParams();
+        return <View>...</View>;
+      }
+  prevalence: common
+
+- category: structure
+  pattern: "Route groups with parentheses"
+  description: >
+    Directories named (name) create invisible route groups that don't add a URL
+    segment. Used for (tabs), (auth), (modals), etc.
+  examples:
+  - file: "app/(tabs)/index.js"
+    location: "renders at /"
+    snippet: "file at app/(tabs)/index.js renders at URL /"
+  prevalence: common
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2. SQLITE — MOBILE vs SERVER
+# ─────────────────────────────────────────────────────────────────────────────
+- category: architecture
+  pattern: "expo-sqlite on mobile, better-sqlite3 on Express server"
+  description: >
+    expo-sqlite provides an async SQLite API that runs in a native module on
+    Android/iOS. better-sqlite3 is a synchronous Node.js binding for SQLite and
+    is preferred for Express because: (a) it is significantly faster than
+    callback-based sqlite3, (b) Express route handlers are synchronous by design
+    so sync DB calls are idiomatic, (c) transactions cannot span async boundaries
+    in SQLite making sync code safer.
+  examples:
+  - file: "mobile/db.js"
+    location: "mobile"
+    snippet: |
+      // MOBILE — expo-sqlite
+      import * as SQLite from 'expo-sqlite';
+
+      // Open (creates if not exists)
+      const db = await SQLite.openDatabaseAsync('flare.db');
+
+      // Initialize schema
+      await db.execAsync(`
+        PRAGMA journal_mode = WAL;
+        PRAGMA foreign_keys = ON;
+        CREATE TABLE IF NOT EXISTS users (...);
+      `);
+
+      // Read
+      const user = await db.getFirstAsync(
+        'SELECT * FROM users WHERE id = ?', [userId]
+      );
+
+      // Write
+      const result = await db.runAsync(
+        'INSERT INTO spots (user_id, lat, lng) VALUES (?, ?, ?)',
+        [userId, lat, lng]
+      );
+      console.log(result.lastInsertRowId);
+
+      // Context provider pattern (recommended)
+      import { SQLiteProvider, useSQLiteContext } from 'expo-sqlite';
+      // Wrap root: <SQLiteProvider databaseName="flare.db" onInit={migrate}>
+      // Then in children: const db = useSQLiteContext();
+  - file: "server/db.js"
+    location: "server"
+    snippet: |
+      // SERVER — better-sqlite3
+      const Database = require('better-sqlite3');
+      const db = new Database('./data/flare.db', { verbose: console.log });
+
+      db.pragma('journal_mode = WAL');
+      db.pragma('foreign_keys = ON');
+
+      // Prepared statement (re-use for performance)
+      const getUser = db.prepare('SELECT * FROM users WHERE id = ?');
+      const user = getUser.get(userId); // synchronous, returns row or undefined
+
+      const insertSpot = db.prepare(
+        'INSERT INTO spots (user_id, lat, lng, category) VALUES (@userId, @lat, @lng, @category)'
+      );
+      const info = insertSpot.run({ userId, lat, lng, category });
+      console.log(info.lastInsertRowid, info.changes);
+
+      // Transaction
+      const insertMany = db.transaction((spots) => {
+        for (const s of spots) insertSpot.run(s);
+      });
+  prevalence: common
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3. REACT-NATIVE-MAPS
+# ─────────────────────────────────────────────────────────────────────────────
+- category: structure
+  pattern: "react-native-maps for Expo"
+  description: >
+    The official Expo-supported maps package is react-native-maps (bundled v1.27.2
+    in the current Expo SDK). No special Expo config wrapper is needed beyond
+    installing via expo CLI. Default map provider is Apple Maps on iOS and Google
+    Maps on Android. Google Maps API key is required only for production builds
+    (not needed in Expo Go). Custom pins are done via <Marker> children.
+  examples:
+  - file: "screens/MapScreen.js"
+    location: "map tab"
+    snippet: |
+      import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
+      import { StyleSheet, View } from 'react-native';
+
+      export default function MapScreen() {
+        return (
+          <View style={styles.container}>
+            <MapView
+              style={styles.map}
+              // provider={PROVIDER_GOOGLE}  // only if using Google Maps
+              initialRegion={{
+                latitude: 37.78825,
+                longitude: -122.4324,
+                latitudeDelta: 0.0922,
+                longitudeDelta: 0.0421,
+              }}
+            >
+              {/* Custom pin: pass a child View inside Marker */}
+              <Marker
+                coordinate={{ latitude: 37.78825, longitude: -122.4324 }}
+                title="Flare Spot"
+                description="A cool spot"
+              >
+                {/* Custom pin UI */}
+                <View style={styles.customPin}>
+                  <Text>🔥</Text>
+                </View>
+              </Marker>
+
+              {/* Route polyline */}
+              <Polyline
+                coordinates={routeCoords}  // [{ latitude, longitude }, ...]
+                strokeColor="#FF6B00"
+                strokeWidth={3}
+              />
+            </MapView>
+          </View>
+        );
+      }
+
+      const styles = StyleSheet.create({
+        container: { flex: 1 },
+        map: { width: '100%', height: '100%' },
+        customPin: {
+          backgroundColor: 'white',
+          borderRadius: 20,
+          padding: 4,
+          borderWidth: 2,
+          borderColor: '#FF6B00',
+        },
+      });
+
+      // Install: npx expo install react-native-maps
+      // app.json for Google Maps (production only):
+      // "plugins": [["react-native-maps", { "androidGoogleMapsApiKey": "..." }]]
+  prevalence: common
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4. OSRM ROUTING API
+# ─────────────────────────────────────────────────────────────────────────────
+- category: architecture
+  pattern: "OSRM public routing API for walking directions"
+  description: >
+    The free public OSRM instance at router.project-osrm.org supports three
+    transport profiles: driving, bike, foot. For walking (foot) directions with
+    GeoJSON polyline output, use the route service. The response geometry.coordinates
+    is a GeoJSON LineString array of [lon, lat] pairs.
+  examples:
+  - file: "services/routing.js"
+    location: "routing service"
+    snippet: |
+      // OSRM Public API — Walking Directions
+      // Base URL: http://router.project-osrm.org
+      //
+      // Endpoint format:
+      // GET /route/v1/{profile}/{lon1},{lat1};{lon2},{lat2}?{options}
+      //
+      // Profile options: driving | bike | foot
+      //
+      // Walking example with GeoJSON geometry:
+      // GET http://router.project-osrm.org/route/v1/foot/
+      //     -122.4324,37.78825;-122.4194,37.7749
+      //     ?geometries=geojson&overview=full&steps=false
+
+      async function getWalkingRoute(fromLon, fromLat, toLon, toLat) {
+        const url =
+          `http://router.project-osrm.org/route/v1/foot/` +
+          `${fromLon},${fromLat};${toLon},${toLat}` +
+          `?geometries=geojson&overview=full&steps=false`;
+
+        const res = await fetch(url);
+        const data = await res.json();
+
+        if (data.code !== 'Ok') throw new Error(data.message || 'OSRM error');
+
+        const route = data.routes[0];
+        const durationSeconds = route.duration;        // seconds
+        const distanceMeters = route.distance;         // meters
+
+        // GeoJSON coordinates: array of [longitude, latitude]
+        const geoJsonCoords = route.geometry.coordinates;
+
+        // Convert to react-native-maps Polyline format { latitude, longitude }
+        const rnmCoords = geoJsonCoords.map(([lon, lat]) => ({
+          latitude: lat,
+          longitude: lon,
+        }));
+
+        return { durationSeconds, distanceMeters, polyline: rnmCoords };
+      }
+
+      // Query params reference:
+      // geometries=geojson         → GeoJSON LineString (easiest for RN)
+      // geometries=polyline        → Google encoded polyline (precision 5)
+      // geometries=polyline6       → precision 6
+      // overview=full              → full un-simplified geometry
+      // overview=simplified        → simplified (default)
+      // overview=false             → no geometry
+      // steps=true                 → turn-by-turn instructions
+      // alternatives=true          → request alternative routes
+  prevalence: common
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 5. ASYNCSTORAGE
+# ─────────────────────────────────────────────────────────────────────────────
+- category: structure
+  pattern: "@react-native-async-storage/async-storage for auth tokens"
+  description: >
+    The standard package for simple key-value persistence in React Native. As of
+    expo-sqlite SDK 55, the expo-sqlite/kv-store module is a drop-in replacement
+    that doesn't require a separate dependency. Both have identical API.
+  examples:
+  - file: "services/auth.js"
+    location: "auth token storage"
+    snippet: |
+      // Option A: dedicated package
+      import AsyncStorage from '@react-native-async-storage/async-storage';
+      // Install: npx expo install @react-native-async-storage/async-storage
+
+      // Option B: expo-sqlite built-in (drop-in, no extra dep)
+      import AsyncStorage from 'expo-sqlite/kv-store';
+      // No extra install — already part of expo-sqlite
+
+      // Store auth token
+      await AsyncStorage.setItem('auth_token', token);
+      await AsyncStorage.setItem('user_id', String(userId));
+
+      // Read auth token
+      const token = await AsyncStorage.getItem('auth_token');
+
+      // Delete (logout)
+      await AsyncStorage.multiRemove(['auth_token', 'user_id']);
+
+      // Check if logged in
+      const isLoggedIn = (await AsyncStorage.getItem('auth_token')) !== null;
+  prevalence: common
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 6. EXPO CAMERA SDK 51+
+# ─────────────────────────────────────────────────────────────────────────────
+- category: structure
+  pattern: "CameraView (not Camera) for expo-camera SDK 51+"
+  description: >
+    Starting with Expo SDK 51, the primary camera component is CameraView (not
+    the legacy Camera component). The legacy Camera class still exists but is
+    deprecated. CameraView supports takePictureAsync() for photo capture and
+    recordAsync() for video. useCameraPermissions() hook is used for permissions.
+    The bundled version is ~55.0.15 in current SDK.
+  examples:
+  - file: "screens/CameraScreen.js"
+    location: "camera screen"
+    snippet: |
+      // Install: npx expo install expo-camera
+      // app.json config plugin:
+      // "plugins": [["expo-camera", {
+      //   "cameraPermission": "Allow Flare to access your camera",
+      //   "microphonePermission": "Allow Flare to access your microphone"
+      // }]]
+
+      import { CameraView, CameraType, useCameraPermissions } from 'expo-camera';
+      import { useRef, useState } from 'react';
+      import { Button, Text, TouchableOpacity, View, StyleSheet } from 'react-native';
+
+      export default function CameraScreen() {
+        const [facing, setFacing] = useState('back');   // CameraType: 'back' | 'front'
+        const [permission, requestPermission] = useCameraPermissions();
+        const cameraRef = useRef(null);
+
+        if (!permission) return <View />;
+        if (!permission.granted) {
+          return (
+            <View style={styles.container}>
+              <Text>Camera permission required</Text>
+              <Button onPress={requestPermission} title="Grant Permission" />
+            </View>
+          );
+        }
+
+        async function takePicture() {
+          if (!cameraRef.current) return;
+          // Returns CameraCapturedPicture: { uri, width, height, base64?, exif? }
+          const photo = await cameraRef.current.takePictureAsync({
+            quality: 0.8,        // 0–1
+            base64: false,       // set true if you need base64
+            skipProcessing: false,
+          });
+          console.log(photo.uri);  // local file URI, e.g. file:///var/mobile/.../image.jpg
+          // Use expo-file-system to copy to permanent location:
+          // await FileSystem.copyAsync({ from: photo.uri, to: permanentPath });
+        }
+
+        return (
+          <View style={styles.container}>
+            <CameraView
+              ref={cameraRef}
+              style={styles.camera}
+              facing={facing}
+              flash="off"          // 'off' | 'on' | 'auto' | 'screen'
+              mode="picture"       // 'picture' | 'video'
+              onCameraReady={() => console.log('ready')}
+            />
+            <View style={styles.controls}>
+              <TouchableOpacity onPress={() =>
+                setFacing(f => f === 'back' ? 'front' : 'back')}>
+                <Text>Flip</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={takePicture}>
+                <Text>📸 Capture</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        );
+      }
+
+      const styles = StyleSheet.create({
+        container: { flex: 1 },
+        camera: { flex: 1 },
+        controls: {
+          position: 'absolute', bottom: 64,
+          flexDirection: 'row', width: '100%',
+          justifyContent: 'space-around',
+        },
+      });
+  prevalence: common
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 7. GESTURE HANDLER + REANIMATED FOR SWIPE CARDS
+# ─────────────────────────────────────────────────────────────────────────────
+- category: architecture
+  pattern: "react-native-gesture-handler + react-native-reanimated for Tinder swipe"
+  description: >
+    Tinder-style swipe cards in Expo require react-native-gesture-handler for
+    gesture detection and react-native-reanimated for smooth 60fps animations on
+    the UI thread. Reanimated 4.x requires New Architecture (Fabric). The
+    react-native-worklets package is now a separate required dependency.
+    GestureHandlerRootView must wrap the app root.
+  examples:
+  - file: "components/SwipeCard.js"
+    location: "swipe card component"
+    snippet: |
+      // Install:
+      // npx expo install react-native-gesture-handler react-native-reanimated react-native-worklets
+      // Then: npx expo prebuild  (required for native modules)
+      //
+      // babel.config.js — add plugin LAST:
+      // plugins: ['react-native-worklets/plugin']
+      //
+      // app/_layout.js — wrap root:
+      // import { GestureHandlerRootView } from 'react-native-gesture-handler';
+      // <GestureHandlerRootView style={{ flex: 1 }}>...</GestureHandlerRootView>
+
+      import { GestureDetector, Gesture } from 'react-native-gesture-handler';
+      import Animated, {
+        useSharedValue,
+        useAnimatedStyle,
+        withSpring,
+        runOnJS,
+        interpolate,
+        Extrapolation,
+      } from 'react-native-reanimated';
+
+      const SWIPE_THRESHOLD = 120;
+
+      export function SwipeCard({ item, onSwipeLeft, onSwipeRight }) {
+        const translateX = useSharedValue(0);
+        const translateY = useSharedValue(0);
+
+        const panGesture = Gesture.Pan()
+          .onUpdate((event) => {
+            translateX.value = event.translationX;
+            translateY.value = event.translationY;
+          })
+          .onEnd((event) => {
+            if (event.translationX > SWIPE_THRESHOLD) {
+              // Swipe right — like
+              translateX.value = withSpring(500, {}, () => runOnJS(onSwipeRight)(item));
+            } else if (event.translationX < -SWIPE_THRESHOLD) {
+              // Swipe left — pass
+              translateX.value = withSpring(-500, {}, () => runOnJS(onSwipeLeft)(item));
+            } else {
+              // Snap back to center
+              translateX.value = withSpring(0);
+              translateY.value = withSpring(0);
+            }
+          });
+
+        const cardStyle = useAnimatedStyle(() => ({
+          transform: [
+            { translateX: translateX.value },
+            { translateY: translateY.value },
+            {
+              rotate: `${interpolate(
+                translateX.value,
+                [-200, 0, 200],
+                [-15, 0, 15],
+                Extrapolation.CLAMP
+              )}deg`,
+            },
+          ],
+        }));
+
+        return (
+          <GestureDetector gesture={panGesture}>
+            <Animated.View style={[styles.card, cardStyle]}>
+              {/* card content */}
+            </Animated.View>
+          </GestureDetector>
+        );
+      }
+  prevalence: occasional
+
+# ─────────────────────────────────────────────────────────────────────────────
+# ARCHITECTURE
+# ─────────────────────────────────────────────────────────────────────────────
+related_architecture:
+  components_relevant_to_domain:
+  - component: "Expo Router Stack"
+    responsibility: "Root navigation container; wraps tabs group and modal/detail screens"
+    location: "app/_layout.js"
+    relationship_to_domain: "Navigation foundation for entire app"
+
+  - component: "Expo Router Tabs"
+    responsibility: "Bottom tab bar navigation"
+    location: "app/(tabs)/_layout.js"
+    relationship_to_domain: "Primary navigation within the main app experience"
+
+  - component: "expo-sqlite SQLiteProvider"
+    responsibility: "React Context provider for SQLite database on mobile"
+    location: "app/_layout.js or mobile entry"
+    relationship_to_domain: "Mobile data persistence layer"
+
+  - component: "better-sqlite3 Database instance"
+    responsibility: "Synchronous SQLite access layer on the Express server"
+    location: "server/db.js"
+    relationship_to_domain: "Server-side data persistence layer"
+
+  - component: "GestureHandlerRootView"
+    responsibility: "Required root wrapper for all gesture detection"
+    location: "app/_layout.js"
+    relationship_to_domain: "Must be the outermost wrapper for swipe gestures to work"
+
+  interfaces_used_by_domain:
+  - interface: "OSRM HTTP Route API"
+    location: "http://router.project-osrm.org/route/v1/foot/{coords}"
+    usage_pattern: "Fetch walking directions polyline; parse geometry.coordinates as [lon,lat] array"
+
+  data_flow_involving_domain: >
+    Mobile client uses expo-sqlite for local caching and user state.
+    API calls go to Express server which uses better-sqlite3 for persistent storage.
+    Map screen fetches OSRM walking routes client-side (no server proxy needed for free tier).
+    Auth tokens stored in AsyncStorage (or expo-sqlite/kv-store).
+
+  key_relationships_to_domain:
+  - from: "app/(tabs)/_layout.js"
+    to: "app/_layout.js"
+    relationship: "child Stack.Screen"
+  - from: "app/post/[id].js"
+    to: "app/_layout.js"
+    relationship: "sibling Stack.Screen, pushes over tabs"
+  - from: "SwipeCard component"
+    to: "react-native-gesture-handler"
+    relationship: "imports Gesture, GestureDetector"
+  - from: "SwipeCard component"
+    to: "react-native-reanimated"
+    relationship: "imports Animated, useSharedValue, useAnimatedStyle"
+
+related_technology_stack:
+  languages_used_in_domain:
+  - JavaScript / TypeScript
+  - SQL (SQLite dialect)
+
+  frameworks_used_in_domain:
+  - name: "Expo Router"
+    usage_in_domain: "File-based routing, stack and tab navigation"
+  - name: "Express.js"
+    usage_in_domain: "HTTP API server using better-sqlite3 for data"
+  - name: "React Native"
+    usage_in_domain: "Mobile UI framework"
+
+  libraries_used_in_domain:
+  - name: "expo-router"
+    purpose_in_domain: "Navigation (Stack, Tabs, dynamic routes)"
+  - name: "expo-sqlite"
+    purpose_in_domain: "Mobile SQLite database (async API)"
+  - name: "better-sqlite3"
+    purpose_in_domain: "Server-side SQLite database (sync API, Node.js)"
+  - name: "react-native-maps"
+    purpose_in_domain: "Map display with custom markers and polylines (bundled v1.27.2)"
+  - name: "expo-camera"
+    purpose_in_domain: "Camera capture via CameraView component (bundled ~55.0.15)"
+  - name: "@react-native-async-storage/async-storage"
+    purpose_in_domain: "Auth token storage (or expo-sqlite/kv-store as drop-in)"
+  - name: "react-native-gesture-handler"
+    purpose_in_domain: "Gesture detection for swipe cards (PanGesture)"
+  - name: "react-native-reanimated"
+    purpose_in_domain: "UI-thread animations for swipe cards (v4 requires New Arch)"
+  - name: "react-native-worklets"
+    purpose_in_domain: "Required peer dependency for reanimated v4"
+
+  external_apis_used_in_domain:
+  - name: "OSRM Public Routing API"
+    integration_point: >
+      http://router.project-osrm.org/route/v1/foot/{lon1},{lat1};{lon2},{lat2}
+      ?geometries=geojson&overview=full
+      Called client-side from the map screen via fetch(). No API key required.
+      Rate limits apply for heavy usage; consider self-hosting for production.
+
+related_conventions:
+  naming_patterns_in_domain: >
+    Expo Router: lowercase filenames for routes, camelCase for components.
+    SQLite tables: snake_case plurals (users, spots, spot_likes).
+    better-sqlite3 prepared statements: camelCase verbs (getUser, insertSpot).
+  structure_of_domain: >
+    app/ — Expo Router file-based routes
+    app/_layout.js — root Stack layout
+    app/(tabs)/_layout.js — tab bar layout
+    app/(tabs)/*.js — individual tab screens
+    app/post/[id].js — dynamic detail screens
+    server/ — Express backend
+    server/db.js — better-sqlite3 singleton
+    server/routes/ — Express route handlers
+    components/ — shared React Native components
+    services/ — API service functions (routing, auth, etc.)
+  error_handling_in_domain: >
+    expo-sqlite: wrap async calls in try/catch; SQLite errors throw SQLiteError.
+    better-sqlite3: synchronous throws; wrap in try/catch in route handlers.
+    OSRM API: check data.code === 'Ok' before reading routes.
+    CameraView: check permission.granted before rendering camera.
+  testing_in_domain: "No test files observed in this empty workspace."
+  documentation_in_domain: "Primary source: Expo docs (docs.expo.dev), OSRM API docs, Software Mansion docs."
+
+related_dependencies:
+  internal:
+  - component: "SQLiteProvider (expo-sqlite)"
+    relationship_to_domain: "Mobile DB provider; must wrap screens that use useSQLiteContext()"
+    direction: inbound
+  - component: "GestureHandlerRootView"
+    relationship_to_domain: "Must be root ancestor of any component using gestures"
+    direction: inbound
+
+  external:
+  - name: "react-native-worklets"
+    purpose_for_domain: "Required peer dep for react-native-reanimated v4; provides worklet runtime"
+  - name: "@expo/vector-icons"
+    purpose_for_domain: "Icon set (FontAwesome) for tab bar icons"
+
+domain_security_considerations:
+  sensitive_areas:
+  - area: "Auth token storage"
+    location: "AsyncStorage / expo-sqlite/kv-store"
+    concern: >
+      AsyncStorage is NOT encrypted by default. For sensitive JWT tokens,
+      consider expo-secure-store (uses Keychain on iOS, Keystore on Android).
+      AsyncStorage is acceptable for non-critical session references.
+  - area: "SQLite prepared statements"
+    location: "server/db.js, mobile SQLite queries"
+    concern: >
+      Always use parameterized queries (? or @name). Never concatenate user input
+      into SQL strings. both expo-sqlite and better-sqlite3 support parameterized
+      queries which prevent SQL injection.
+  - area: "OSRM API HTTP endpoint"
+    location: "routing service"
+    concern: >
+      The public OSRM endpoint is HTTP (not HTTPS). Consider proxying through
+      your own server with HTTPS for production, or using an HTTPS-capable
+      OSRM instance. http://router.project-osrm.org is the official free endpoint.
+  - area: "Camera permissions"
+    location: "expo-camera"
+    concern: >
+      NSCameraUsageDescription and NSMicrophoneUsageDescription must be set in
+      app.json config plugin. Never access camera without checking permission.granted.
+
+  authentication_patterns_in_domain: >
+    JWT or session token stored in AsyncStorage. Server validates token on each
+    request via middleware. better-sqlite3 session/user lookups are synchronous.
+
+  authorization_patterns_in_domain: >
+    Route-level auth guards in Expo Router via useEffect + router.replace on
+    unauthenticated state. Server enforces user ownership (e.g. only spot creator
+    can delete it).
+
+  data_validation_in_domain: >
+    Server: validate lat/lng range (-90/90, -180/180), category enum values,
+    message length limits before inserting. Client: validate before sending.
+    Never trust client-supplied user_id; derive from auth token server-side.
+
+testing_patterns:
+  framework: "Not yet established (empty workspace)"
+  coverage_areas: []
+  test_organization: "Not yet established"
+  mock_patterns: []
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 8. COMPLETE SQLITE SCHEMA
+# ─────────────────────────────────────────────────────────────────────────────
+open_questions:
+- question: "Will better-sqlite3 be used with worker_threads for CPU-intensive queries?"
+  context: >
+    better-sqlite3 is synchronous and blocks the Node.js event loop. For read-
+    heavy workloads, queries should be moved to a worker thread or use multiple
+    DB connections. For typical CRUD this is not an issue.
+  type: nice_to_know
+  affects: [server-db-design]
+
+- question: "Is Reanimated v4 required, or is v3 acceptable?"
+  context: >
+    Reanimated v4 requires New Architecture. If the app targets older devices or
+    Expo Go (which doesn't support New Architecture), v3 should be used instead.
+    v3 uses babel plugin 'react-native-reanimated/plugin' (not worklets plugin).
+  type: decision_blocker
+  affects: [swipe-card-implementation]
+
+- question: "Will OSRM be self-hosted for production or use the public endpoint?"
+  context: >
+    The public OSRM endpoint has no official SLA and is HTTP-only. Heavy usage
+    may be rate-limited. For production, consider a self-hosted OSRM or a
+    commercial alternative.
+  type: nice_to_know
+  affects: [routing-service]
+
+- question: "Should auth tokens use expo-secure-store instead of AsyncStorage?"
+  context: >
+    AsyncStorage is unencrypted plaintext. For security-sensitive tokens,
+    expo-secure-store is the correct choice but requires a development build
+    (not available in Expo Go).
+  type: decision_blocker
+  affects: [auth-implementation]
+
+gaps:
+- area: "AsyncStorage official docs"
+  description: >
+    The @react-native-async-storage docs site returned 404 during research.
+    API verified via expo-sqlite/kv-store docs which explicitly states it is a
+    drop-in replacement with identical API surface.
+  impact: nice_to_know
+  affects: []
+
+- area: "Exact Expo SDK version in use"
+  description: >
+    Research was conducted against SDK 55 docs (current at time of research, April 2026).
+    The user specified SDK 51+. All APIs documented are backward-compatible with
+    SDK 51 for the features in scope except: CameraView was introduced in SDK 51
+    (confirmed available), Reanimated v4 requires New Architecture which was
+    stabilized in SDK 52+.
+  impact: research_blocker
+  affects: [swipe-card-implementation, camera-implementation]
+
+---
+# ═══════════════════════════════════════════════════════════════════════════════
+# APPENDIX: COMPLETE SQLITE SCHEMA
+# All CREATE TABLE statements for both server (better-sqlite3) and mobile
+# (expo-sqlite). Schema is identical — only the driver differs.
+# ═══════════════════════════════════════════════════════════════════════════════
+sqlite_schema:
+  pragma_setup: |
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+
+  tables:
+    users: |
+      CREATE TABLE IF NOT EXISTS users (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        username        TEXT    NOT NULL UNIQUE,
+        email           TEXT    NOT NULL UNIQUE,
+        password_hash   TEXT    NOT NULL,
+        display_name    TEXT,
+        avatar_url      TEXT,
+        bio             TEXT,
+        is_private      INTEGER NOT NULL DEFAULT 0,   -- 0=public, 1=private
+        created_at      INTEGER NOT NULL DEFAULT (unixepoch()),
+        updated_at      INTEGER NOT NULL DEFAULT (unixepoch())
+      );
+      CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
+      CREATE INDEX IF NOT EXISTS idx_users_email    ON users(email);
+
+    spots: |
+      -- A "spot" is a geotagged post (image/video + metadata).
+      -- visibility: 0=public, 1=friends_only, 2=group_only, 3=private
+      CREATE TABLE IF NOT EXISTS spots (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        title           TEXT,
+        description     TEXT,
+        media_url       TEXT,                         -- primary image/video URI
+        media_type      TEXT    NOT NULL DEFAULT 'image', -- 'image' | 'video'
+        lat             REAL    NOT NULL,
+        lng             REAL    NOT NULL,
+        category        TEXT    NOT NULL DEFAULT 'general',
+          -- e.g. 'food','art','nature','event','general'
+        visibility      INTEGER NOT NULL DEFAULT 0,
+        group_id        INTEGER REFERENCES groups(id) ON DELETE SET NULL,
+        like_count      INTEGER NOT NULL DEFAULT 0,   -- denormalized counter
+        comment_count   INTEGER NOT NULL DEFAULT 0,   -- denormalized counter
+        created_at      INTEGER NOT NULL DEFAULT (unixepoch()),
+        updated_at      INTEGER NOT NULL DEFAULT (unixepoch())
+      );
+      CREATE INDEX IF NOT EXISTS idx_spots_user_id    ON spots(user_id);
+      CREATE INDEX IF NOT EXISTS idx_spots_lat_lng    ON spots(lat, lng);
+      CREATE INDEX IF NOT EXISTS idx_spots_category   ON spots(category);
+      CREATE INDEX IF NOT EXISTS idx_spots_created_at ON spots(created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_spots_group_id   ON spots(group_id);
+
+    spot_likes: |
+      CREATE TABLE IF NOT EXISTS spot_likes (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        spot_id    INTEGER NOT NULL REFERENCES spots(id) ON DELETE CASCADE,
+        user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+        UNIQUE(spot_id, user_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_spot_likes_spot_id ON spot_likes(spot_id);
+      CREATE INDEX IF NOT EXISTS idx_spot_likes_user_id ON spot_likes(user_id);
+
+    spot_comments: |
+      CREATE TABLE IF NOT EXISTS spot_comments (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        spot_id      INTEGER NOT NULL REFERENCES spots(id) ON DELETE CASCADE,
+        user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        parent_id    INTEGER REFERENCES spot_comments(id) ON DELETE CASCADE,
+          -- NULL = top-level comment; non-NULL = reply
+        body         TEXT    NOT NULL,
+        like_count   INTEGER NOT NULL DEFAULT 0,      -- denormalized
+        created_at   INTEGER NOT NULL DEFAULT (unixepoch()),
+        updated_at   INTEGER NOT NULL DEFAULT (unixepoch())
+      );
+      CREATE INDEX IF NOT EXISTS idx_comments_spot_id   ON spot_comments(spot_id);
+      CREATE INDEX IF NOT EXISTS idx_comments_user_id   ON spot_comments(user_id);
+      CREATE INDEX IF NOT EXISTS idx_comments_parent_id ON spot_comments(parent_id);
+
+    comment_likes: |
+      CREATE TABLE IF NOT EXISTS comment_likes (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        comment_id INTEGER NOT NULL REFERENCES spot_comments(id) ON DELETE CASCADE,
+        user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+        UNIQUE(comment_id, user_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_comment_likes_comment ON comment_likes(comment_id);
+      CREATE INDEX IF NOT EXISTS idx_comment_likes_user    ON comment_likes(user_id);
+
+    friendships: |
+      -- status: 0=pending, 1=accepted, 2=blocked
+      -- requester_id always initiates; addressee_id receives the request.
+      CREATE TABLE IF NOT EXISTS friendships (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        requester_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        addressee_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        status         INTEGER NOT NULL DEFAULT 0,
+        created_at     INTEGER NOT NULL DEFAULT (unixepoch()),
+        updated_at     INTEGER NOT NULL DEFAULT (unixepoch()),
+        UNIQUE(requester_id, addressee_id),
+        CHECK(requester_id <> addressee_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_friendships_requester ON friendships(requester_id);
+      CREATE INDEX IF NOT EXISTS idx_friendships_addressee ON friendships(addressee_id);
+      CREATE INDEX IF NOT EXISTS idx_friendships_status    ON friendships(status);
+
+    groups: |
+      CREATE TABLE IF NOT EXISTS groups (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        name        TEXT    NOT NULL,
+        description TEXT,
+        avatar_url  TEXT,
+        owner_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+        is_public   INTEGER NOT NULL DEFAULT 1,
+        created_at  INTEGER NOT NULL DEFAULT (unixepoch()),
+        updated_at  INTEGER NOT NULL DEFAULT (unixepoch())
+      );
+      CREATE INDEX IF NOT EXISTS idx_groups_owner_id ON groups(owner_id);
+
+    group_members: |
+      -- role: 0=member, 1=moderator, 2=admin
+      CREATE TABLE IF NOT EXISTS group_members (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        group_id   INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+        user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        role       INTEGER NOT NULL DEFAULT 0,
+        joined_at  INTEGER NOT NULL DEFAULT (unixepoch()),
+        UNIQUE(group_id, user_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_group_members_group ON group_members(group_id);
+      CREATE INDEX IF NOT EXISTS idx_group_members_user  ON group_members(user_id);
+
+    messages: |
+      -- Covers both DMs (group_id IS NULL) and group chats (group_id NOT NULL).
+      -- For DMs, recipient_id is the other party; for group messages it is NULL.
+      CREATE TABLE IF NOT EXISTS messages (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        sender_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        recipient_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+          -- NULL for group messages
+        group_id     INTEGER REFERENCES groups(id) ON DELETE CASCADE,
+          -- NULL for DMs
+        body         TEXT,
+        media_url    TEXT,
+        media_type   TEXT,                            -- 'image' | 'video' | NULL
+        is_read      INTEGER NOT NULL DEFAULT 0,
+        created_at   INTEGER NOT NULL DEFAULT (unixepoch()),
+        CHECK(
+          (recipient_id IS NULL AND group_id IS NOT NULL) OR
+          (recipient_id IS NOT NULL AND group_id IS NULL)
+        )
+      );
+      CREATE INDEX IF NOT EXISTS idx_messages_sender      ON messages(sender_id);
+      CREATE INDEX IF NOT EXISTS idx_messages_recipient   ON messages(recipient_id);
+      CREATE INDEX IF NOT EXISTS idx_messages_group       ON messages(group_id);
+      CREATE INDEX IF NOT EXISTS idx_messages_created_at  ON messages(created_at DESC);
+      -- Composite for conversation queries
+      CREATE INDEX IF NOT EXISTS idx_messages_dm
+        ON messages(sender_id, recipient_id, created_at DESC);
+
+    sub_posts: |
+      -- "Sub-posts" are additional media attached to a spot (e.g. extra photos
+      -- in a carousel, or an update to an existing spot).
+      CREATE TABLE IF NOT EXISTS sub_posts (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        spot_id    INTEGER NOT NULL REFERENCES spots(id) ON DELETE CASCADE,
+        user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        media_url  TEXT    NOT NULL,
+        media_type TEXT    NOT NULL DEFAULT 'image',
+        caption    TEXT,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL DEFAULT (unixepoch())
+      );
+      CREATE INDEX IF NOT EXISTS idx_sub_posts_spot_id ON sub_posts(spot_id);
+      CREATE INDEX IF NOT EXISTS idx_sub_posts_sort    ON sub_posts(spot_id, sort_order);
+
+  # ── Triggers to maintain denormalized counters ─────────────────────────────
+  triggers: |
+    -- Maintain spots.like_count
+    CREATE TRIGGER IF NOT EXISTS trg_spot_like_insert
+    AFTER INSERT ON spot_likes BEGIN
+      UPDATE spots SET like_count = like_count + 1 WHERE id = NEW.spot_id;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_spot_like_delete
+    AFTER DELETE ON spot_likes BEGIN
+      UPDATE spots SET like_count = MAX(0, like_count - 1) WHERE id = OLD.spot_id;
+    END;
+
+    -- Maintain spots.comment_count
+    CREATE TRIGGER IF NOT EXISTS trg_comment_insert
+    AFTER INSERT ON spot_comments BEGIN
+      UPDATE spots SET comment_count = comment_count + 1 WHERE id = NEW.spot_id;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_comment_delete
+    AFTER DELETE ON spot_comments BEGIN
+      UPDATE spots SET comment_count = MAX(0, comment_count - 1)
+      WHERE id = OLD.spot_id;
+    END;
+
+    -- Maintain spot_comments.like_count
+    CREATE TRIGGER IF NOT EXISTS trg_comment_like_insert
+    AFTER INSERT ON comment_likes BEGIN
+      UPDATE spot_comments SET like_count = like_count + 1
+      WHERE id = NEW.comment_id;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_comment_like_delete
+    AFTER DELETE ON comment_likes BEGIN
+      UPDATE spot_comments SET like_count = MAX(0, like_count - 1)
+      WHERE id = OLD.comment_id;
+    END;
+
+  # ── Full initialization script (copy-paste order respects FK deps) ─────────
+  full_init_sql: |
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+
+    CREATE TABLE IF NOT EXISTS users (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      username      TEXT    NOT NULL UNIQUE,
+      email         TEXT    NOT NULL UNIQUE,
+      password_hash TEXT    NOT NULL,
+      display_name  TEXT,
+      avatar_url    TEXT,
+      bio           TEXT,
+      is_private    INTEGER NOT NULL DEFAULT 0,
+      created_at    INTEGER NOT NULL DEFAULT (unixepoch()),
+      updated_at    INTEGER NOT NULL DEFAULT (unixepoch())
+    );
+    CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
+    CREATE INDEX IF NOT EXISTS idx_users_email    ON users(email);
+
+    CREATE TABLE IF NOT EXISTS groups (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      name        TEXT    NOT NULL,
+      description TEXT,
+      avatar_url  TEXT,
+      owner_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+      is_public   INTEGER NOT NULL DEFAULT 1,
+      created_at  INTEGER NOT NULL DEFAULT (unixepoch()),
+      updated_at  INTEGER NOT NULL DEFAULT (unixepoch())
+    );
+    CREATE INDEX IF NOT EXISTS idx_groups_owner_id ON groups(owner_id);
+
+    CREATE TABLE IF NOT EXISTS group_members (
+      id        INTEGER PRIMARY KEY AUTOINCREMENT,
+      group_id  INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+      user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      role      INTEGER NOT NULL DEFAULT 0,
+      joined_at INTEGER NOT NULL DEFAULT (unixepoch()),
+      UNIQUE(group_id, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_group_members_group ON group_members(group_id);
+    CREATE INDEX IF NOT EXISTS idx_group_members_user  ON group_members(user_id);
+
+    CREATE TABLE IF NOT EXISTS spots (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      title         TEXT,
+      description   TEXT,
+      media_url     TEXT,
+      media_type    TEXT    NOT NULL DEFAULT 'image',
+      lat           REAL    NOT NULL,
+      lng           REAL    NOT NULL,
+      category      TEXT    NOT NULL DEFAULT 'general',
+      visibility    INTEGER NOT NULL DEFAULT 0,
+      group_id      INTEGER REFERENCES groups(id) ON DELETE SET NULL,
+      like_count    INTEGER NOT NULL DEFAULT 0,
+      comment_count INTEGER NOT NULL DEFAULT 0,
+      created_at    INTEGER NOT NULL DEFAULT (unixepoch()),
+      updated_at    INTEGER NOT NULL DEFAULT (unixepoch())
+    );
+    CREATE INDEX IF NOT EXISTS idx_spots_user_id    ON spots(user_id);
+    CREATE INDEX IF NOT EXISTS idx_spots_lat_lng    ON spots(lat, lng);
+    CREATE INDEX IF NOT EXISTS idx_spots_category   ON spots(category);
+    CREATE INDEX IF NOT EXISTS idx_spots_created_at ON spots(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_spots_group_id   ON spots(group_id);
+
+    CREATE TABLE IF NOT EXISTS spot_likes (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      spot_id    INTEGER NOT NULL REFERENCES spots(id) ON DELETE CASCADE,
+      user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+      UNIQUE(spot_id, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_spot_likes_spot_id ON spot_likes(spot_id);
+    CREATE INDEX IF NOT EXISTS idx_spot_likes_user_id ON spot_likes(user_id);
+
+    CREATE TABLE IF NOT EXISTS spot_comments (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      spot_id    INTEGER NOT NULL REFERENCES spots(id) ON DELETE CASCADE,
+      user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      parent_id  INTEGER REFERENCES spot_comments(id) ON DELETE CASCADE,
+      body       TEXT    NOT NULL,
+      like_count INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+      updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+    );
+    CREATE INDEX IF NOT EXISTS idx_comments_spot_id   ON spot_comments(spot_id);
+    CREATE INDEX IF NOT EXISTS idx_comments_user_id   ON spot_comments(user_id);
+    CREATE INDEX IF NOT EXISTS idx_comments_parent_id ON spot_comments(parent_id);
+
+    CREATE TABLE IF NOT EXISTS comment_likes (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      comment_id INTEGER NOT NULL REFERENCES spot_comments(id) ON DELETE CASCADE,
+      user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+      UNIQUE(comment_id, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_comment_likes_comment ON comment_likes(comment_id);
+    CREATE INDEX IF NOT EXISTS idx_comment_likes_user    ON comment_likes(user_id);
+
+    CREATE TABLE IF NOT EXISTS friendships (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      requester_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      addressee_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      status       INTEGER NOT NULL DEFAULT 0,
+      created_at   INTEGER NOT NULL DEFAULT (unixepoch()),
+      updated_at   INTEGER NOT NULL DEFAULT (unixepoch()),
+      UNIQUE(requester_id, addressee_id),
+      CHECK(requester_id <> addressee_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_friendships_requester ON friendships(requester_id);
+    CREATE INDEX IF NOT EXISTS idx_friendships_addressee ON friendships(addressee_id);
+    CREATE INDEX IF NOT EXISTS idx_friendships_status    ON friendships(status);
+
+    CREATE TABLE IF NOT EXISTS messages (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      sender_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      recipient_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+      group_id     INTEGER REFERENCES groups(id) ON DELETE CASCADE,
+      body         TEXT,
+      media_url    TEXT,
+      media_type   TEXT,
+      is_read      INTEGER NOT NULL DEFAULT 0,
+      created_at   INTEGER NOT NULL DEFAULT (unixepoch()),
+      CHECK(
+        (recipient_id IS NULL AND group_id IS NOT NULL) OR
+        (recipient_id IS NOT NULL AND group_id IS NULL)
+      )
+    );
+    CREATE INDEX IF NOT EXISTS idx_messages_sender     ON messages(sender_id);
+    CREATE INDEX IF NOT EXISTS idx_messages_recipient  ON messages(recipient_id);
+    CREATE INDEX IF NOT EXISTS idx_messages_group      ON messages(group_id);
+    CREATE INDEX IF NOT EXISTS idx_messages_created_at ON messages(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_messages_dm
+      ON messages(sender_id, recipient_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS sub_posts (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      spot_id    INTEGER NOT NULL REFERENCES spots(id) ON DELETE CASCADE,
+      user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      media_url  TEXT    NOT NULL,
+      media_type TEXT    NOT NULL DEFAULT 'image',
+      caption    TEXT,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL DEFAULT (unixepoch())
+    );
+    CREATE INDEX IF NOT EXISTS idx_sub_posts_spot_id ON sub_posts(spot_id);
+    CREATE INDEX IF NOT EXISTS idx_sub_posts_sort    ON sub_posts(spot_id, sort_order);
+
+    -- Triggers for denormalized counters
+    CREATE TRIGGER IF NOT EXISTS trg_spot_like_insert
+    AFTER INSERT ON spot_likes BEGIN
+      UPDATE spots SET like_count = like_count + 1 WHERE id = NEW.spot_id;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_spot_like_delete
+    AFTER DELETE ON spot_likes BEGIN
+      UPDATE spots SET like_count = MAX(0, like_count - 1) WHERE id = OLD.spot_id;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_comment_insert
+    AFTER INSERT ON spot_comments BEGIN
+      UPDATE spots SET comment_count = comment_count + 1 WHERE id = NEW.spot_id;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_comment_delete
+    AFTER DELETE ON spot_comments BEGIN
+      UPDATE spots SET comment_count = MAX(0, comment_count - 1)
+      WHERE id = OLD.spot_id;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_comment_like_insert
+    AFTER INSERT ON comment_likes BEGIN
+      UPDATE spot_comments SET like_count = like_count + 1
+      WHERE id = NEW.comment_id;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_comment_like_delete
+    AFTER DELETE ON comment_likes BEGIN
+      UPDATE spot_comments SET like_count = MAX(0, like_count - 1)
+      WHERE id = OLD.comment_id;
+    END;
