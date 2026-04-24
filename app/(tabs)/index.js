@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo, useCallback, startTransition } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -142,29 +142,31 @@ export default function MapScreen() {
   const [selectedCategory, setSelectedCategory] = useState(null);
   const [userLocation, setUserLocation] = useState(null);
   // region state is ONLY for culling – never fed back to MapView as a controlled prop
-  const [region, setRegion] = useState({ latitude: 37.7749, longitude: -122.4194, latitudeDelta: 0.05, longitudeDelta: 0.05 });
+  const [region, setRegion] = useState({ latitude: 52.52, longitude: 13.405, latitudeDelta: 0.05, longitudeDelta: 0.05 });
   const regionRef = useRef(region);
   const mapRef = useRef(null);
 
-  // Only update region when panning/zooming STOPS – never during active gesture.
-  // onRegionChange fires 60x/sec and remounts markers on every frame → iOS OOM crash.
+  // Only track region in a ref (not state) – we no longer need it to drive marker rendering,
+  // so there's no reason to trigger re-renders on pan/zoom.
   const handleRegionChangeComplete = useCallback((r) => {
     regionRef.current = r;
-    // startTransition = low-priority update → React batches marker changes
-    // without this, Fabric tries to insert all markers at once → NSRangeException crash
-    startTransition(() => {
-      setRegion(r);
-    });
   }, []);
 
   useEffect(() => {
     (async () => {
       const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== 'granted') return;
-      const loc = await Location.getCurrentPositionAsync({});
+      if (status !== 'granted') {
+        // Fallback: fliege zu Berlin
+        const fallback = { latitude: 52.52, longitude: 13.405, latitudeDelta: 0.05, longitudeDelta: 0.05 };
+        regionRef.current = fallback;
+        setRegion(fallback);
+        mapRef.current?.animateToRegion(fallback, 800);
+        return;
+      }
+      const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
       const { latitude, longitude } = loc.coords;
       setUserLocation({ latitude, longitude });
-      const newRegion = { ...regionRef.current, latitude, longitude };
+      const newRegion = { latitude, longitude, latitudeDelta: 0.05, longitudeDelta: 0.05 };
       regionRef.current = newRegion;
       setRegion(newRegion);
       // Fly to user location without controlling the map via prop
@@ -176,25 +178,13 @@ export default function MapScreen() {
     !selectedCategory || s.category?.toLowerCase() === selectedCategory.toLowerCase()
   );
 
-  // Destructure region to stable primitives so useMemo only re-runs when values actually change
-  const { latitude: rLat, longitude: rLng, latitudeDelta: rLatD, longitudeDelta: rLngD } = region;
-
-  // 1) Cluster spots within 10m → one pin per group
-  // 2) Viewport culling with dynamic cap → prevents memory crash
+  // Cluster spots — no cap so own spots always appear.
+  // NOTE: we do NOT filter by viewport here. Viewport-dependent filtering causes the marker
+  // list to change on every pan/zoom, which triggers rapid native add/remove of Marker
+  // subviews and causes [AIRMap insertReactSubview:atIndex:] NSRangeException crashes.
   const visibleSpots = useMemo(() => {
-    const cap = markerCap(rLatD);
-    const latBuf = rLatD * 0.55;
-    const lngBuf = rLngD * 0.55;
-    const inBounds = filteredSpots.filter(s =>
-      s.lat >= rLat - latBuf &&
-      s.lat <= rLat + latBuf &&
-      s.lng >= rLng - lngBuf &&
-      s.lng <= rLng + lngBuf
-    );
-    const clustered = clusterSpots(inBounds);
-    clustered.sort((a, b) => (b.like_count * 2 + (b.spotted_count || 0) * 3) - (a.like_count * 2 + (a.spotted_count || 0) * 3));
-    return clustered.slice(0, cap);
-  }, [filteredSpots, rLat, rLng, rLatD, rLngD]);
+    return clusterSpots(filteredSpots);
+  }, [filteredSpots]);
 
   return (
     <View style={styles.container}>

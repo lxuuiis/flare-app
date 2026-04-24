@@ -26,17 +26,35 @@ import { apiFetch } from '../../utils/api';
 import SpotShareCard from '../../components/SpotShareCard';
 import PrivacyBanner, { usePrivacyBanner } from '../../components/PrivacyBanner';
 
-const BG      = '#000000';
-const CARD    = '#111111';
-const CARD2   = '#161616';
+const BG      = '#06060B';
+const CARD    = '#0C0C16';
+const CARD2   = '#12121F';
 const BORDER  = 'rgba(255,255,255,0.07)';
-const BORDER2 = 'rgba(255,255,255,0.13)';
-const PRIMARY = '#FF5C00';
-const ACCENT  = '#FF5C00';
+const BORDER2 = 'rgba(255,255,255,0.12)';
+const PRIMARY = '#7C3AED';
+const ACCENT  = '#7C3AED';
 const TEXT    = '#FFFFFF';
-const TEXT2   = '#8C8C8C';
-const MUTED   = '#4A4A4A';
-const SURFACE = '#0D0D0D';
+const TEXT2   = '#A1A1B5';
+const MUTED   = '#4B4B6A';
+const SURFACE = '#0D0D1A';
+
+const AVATAR_COLORS = ['#7C3AED','#EC4899','#10B981','#F59E0B','#3B82F6','#F97316','#6366F1','#14B8A6'];
+function avatarColor(name) {
+  let h = 0;
+  for (let c of (name || '?')) h = (h * 31 + c.charCodeAt(0)) % AVATAR_COLORS.length;
+  return AVATAR_COLORS[h];
+}
+function initials(name) {
+  if (!name) return '?';
+  return name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
+}
+function InitialsAvatar({ name, size = 40 }) {
+  return (
+    <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: avatarColor(name), alignItems: 'center', justifyContent: 'center' }}>
+      <Text style={{ color: '#fff', fontWeight: '800', fontSize: size * 0.35 }}>{initials(name)}</Text>
+    </View>
+  );
+}
 
 function timeStr(ts) {
   if (!ts) return '';
@@ -246,14 +264,12 @@ export default function GroupChatScreen() {
           <Ionicons name="chevron-back" size={26} color={TEXT} />
         </TouchableOpacity>
         <TouchableOpacity style={styles.headerCenter} activeOpacity={0.8}>
-          <LinearGradient colors={[PRIMARY, '#CC3D00']} style={styles.headerAvatarRing}>
-            <View style={styles.headerAvatarInner}>
-              <Text style={{ fontSize: 20 }}>{groupEmoji}</Text>
-            </View>
-          </LinearGradient>
+          <View style={{ position: 'relative' }}>
+            <InitialsAvatar name={groupName} size={40} />
+          </View>
           <View>
             <Text style={styles.headerName} numberOfLines={1}>{groupName}</Text>
-            {memberCount ? <Text style={styles.headerSub}>{memberCount} Mitglieder</Text> : null}
+            {memberCount ? <Text style={styles.headerSub}>{memberCount} members</Text> : null}
           </View>
         </TouchableOpacity>
         <TouchableOpacity hitSlop={10} style={styles.backBtn} onPress={() => setShowSettings(true)}>
@@ -477,8 +493,6 @@ const styles = StyleSheet.create({
   },
   backBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   headerCenter: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 4 },
-  headerAvatarRing: { width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
-  headerAvatarInner: { width: 36, height: 36, borderRadius: 11, backgroundColor: CARD, alignItems: 'center', justifyContent: 'center' },
   headerName: { color: TEXT, fontSize: 16, fontWeight: '700' },
   headerSub: { color: MUTED, fontSize: 12, marginTop: 1 },
 
@@ -486,13 +500,13 @@ const styles = StyleSheet.create({
   msgRow: { flexDirection: 'row', alignItems: 'flex-end', marginBottom: 4, maxWidth: '85%' },
   msgRowOwn: { alignSelf: 'flex-end', flexDirection: 'row-reverse' },
   msgRowOther: { alignSelf: 'flex-start' },
-  msgAvatar: { width: 30, height: 30, borderRadius: 10, backgroundColor: `${PRIMARY}22`, alignItems: 'center', justifyContent: 'center', marginRight: 6, marginBottom: 18 },
+  msgAvatar: { width: 30, height: 30, borderRadius: 15, backgroundColor: `${PRIMARY}22`, alignItems: 'center', justifyContent: 'center', marginRight: 6, marginBottom: 18 },
   bubbleWrap: { flex: 1, alignItems: 'flex-start' },
   bubbleWrapOwn: { alignItems: 'flex-end' },
   senderName: { color: PRIMARY, fontSize: 11, fontWeight: '600', marginLeft: 3, marginBottom: 3 },
-  bubble: { paddingHorizontal: 13, paddingVertical: 9, maxWidth: '100%' },
-  bubbleOwn: { backgroundColor: PRIMARY, borderRadius: 18, borderBottomRightRadius: 4 },
-  bubbleOther: { backgroundColor: CARD, borderRadius: 18, borderBottomLeftRadius: 4, borderWidth: 1, borderColor: BORDER },
+  bubble: { paddingHorizontal: 14, paddingVertical: 10, maxWidth: '100%' },
+  bubbleOwn: { backgroundColor: PRIMARY, borderTopLeftRadius: 18, borderTopRightRadius: 18, borderBottomLeftRadius: 18, borderBottomRightRadius: 4 },
+  bubbleOther: { backgroundColor: CARD2, borderTopLeftRadius: 18, borderTopRightRadius: 18, borderBottomLeftRadius: 4, borderBottomRightRadius: 18, borderWidth: 1, borderColor: BORDER },
   bubbleText: { color: TEXT, fontSize: 15, lineHeight: 21 },
   ts: { color: MUTED, fontSize: 10, marginTop: 3, marginLeft: 4 },
   tsOwn: { marginLeft: 0, marginRight: 4 },
@@ -511,20 +525,20 @@ const styles = StyleSheet.create({
   replyPreview: { color: MUTED, fontSize: 12 },
 
   inputBar: {
-    flexDirection: 'row', alignItems: 'flex-end', gap: 8,
-    paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10,
+    flexDirection: 'row', alignItems: 'flex-end', gap: 10,
+    paddingHorizontal: 16, paddingTop: 12, paddingBottom: 12,
     borderTopWidth: 1, borderTopColor: BORDER, backgroundColor: BG,
   },
   textInput: {
-    flex: 1, backgroundColor: CARD, color: TEXT,
+    flex: 1, backgroundColor: SURFACE, color: TEXT,
     borderRadius: 22, paddingHorizontal: 16,
     paddingTop: Platform.OS === 'ios' ? 10 : 8,
     paddingBottom: Platform.OS === 'ios' ? 10 : 8,
-    fontSize: 15, lineHeight: 20, minHeight: 40,
-    borderWidth: 1, borderColor: BORDER2, borderRadius: 22,
+    fontSize: 14, lineHeight: 20, minHeight: 44,
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)',
   },
-  sendBtn: { width: 40, height: 40, borderRadius: 14, backgroundColor: PRIMARY, alignItems: 'center', justifyContent: 'center' },
-  sendBtnOff: { backgroundColor: '#1A0900' },
+  sendBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: PRIMARY, alignItems: 'center', justifyContent: 'center', shadowColor: PRIMARY, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.5, shadowRadius: 8, elevation: 4 },
+  sendBtnOff: { backgroundColor: '#1A1A2E', shadowOpacity: 0 },
 
   emptyBox: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 80 },
   emptyTitle: { color: TEXT, fontSize: 18, fontWeight: '700', marginBottom: 6 },

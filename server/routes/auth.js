@@ -59,11 +59,12 @@ router.post('/login', async (req, res) => {
     return res.status(400).json({ error: 'username and password are required' });
   }
 
-  const { data: user } = await supabase
+  const { data: users } = await supabase
     .from('users')
     .select('*')
-    .eq('username', username)
-    .maybeSingle();
+    .ilike('username', username)
+    .limit(1);
+  const user = users?.[0];
 
   if (!user || !bcrypt.compareSync(password, user.password_hash)) {
     return res.status(401).json({ error: 'Invalid credentials' });

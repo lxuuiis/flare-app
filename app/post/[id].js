@@ -16,6 +16,7 @@ import {
   Modal,
   Vibration,
 } from 'react-native';
+import { Video, ResizeMode } from 'expo-av';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
@@ -198,6 +199,8 @@ export default function PostDetailScreen() {
   const [replyTo, setReplyTo] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [showCluster, setShowCluster] = useState(false);
+  const [showFullscreen, setShowFullscreen] = useState(false);
+  const fsAnim = useRef(new Animated.Value(0)).current;
   const longPressTimer = useRef(null);
   const clusterAnim = useRef(new Animated.Value(0)).current;
 
@@ -240,6 +243,17 @@ export default function PostDetailScreen() {
     Animated.spring(clusterAnim, { toValue: 1, useNativeDriver: true, tension: 65, friction: 10 }).start();
   }
 
+  function openFullscreen() {
+    setShowFullscreen(true);
+    Animated.spring(fsAnim, { toValue: 1, useNativeDriver: true, tension: 80, friction: 12 }).start();
+  }
+
+  function closeFullscreen() {
+    Animated.timing(fsAnim, { toValue: 0, duration: 180, useNativeDriver: true }).start(() =>
+      setShowFullscreen(false)
+    );
+  }
+
   function closeCluster() {
     Animated.timing(clusterAnim, { toValue: 0, duration: 200, useNativeDriver: true }).start(() =>
       setShowCluster(false)
@@ -247,6 +261,7 @@ export default function PostDetailScreen() {
   }
 
   function handleImagePressIn() {
+    // Short tap (<300ms) → fullscreen. Long press (2.5s) → cluster sheet.
     longPressTimer.current = setTimeout(() => {
       Vibration.vibrate(40);
       openCluster();
@@ -254,7 +269,12 @@ export default function PostDetailScreen() {
   }
 
   function handleImagePressOut() {
-    clearTimeout(longPressTimer.current);
+    // If released before long-press timer fires → it was a tap → fullscreen
+    if (longPressTimer.current) {
+      clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+      if (spot?.media_url) openFullscreen();
+    }
   }
 
   // ── Like handler ─────────────────────────────────────────────────────────
@@ -371,7 +391,16 @@ export default function PostDetailScreen() {
           onResponderRelease={handleImagePressOut}
           onResponderTerminate={handleImagePressOut}
         >
-          {spot.media_url ? (
+          {spot.media_type === 'video' && spot.media_url ? (
+            <Video
+              source={{ uri: spot.media_url }}
+              style={styles.mainImage}
+              resizeMode={ResizeMode.COVER}
+              shouldPlay
+              isLooping
+              isMuted={false}
+            />
+          ) : spot.media_url ? (
             <Image source={{ uri: spot.media_url }} style={styles.mainImage} resizeMode="cover" />
           ) : (
             <View style={[styles.mainImage, styles.imagePlaceholder]}>
@@ -386,11 +415,23 @@ export default function PostDetailScreen() {
               <Text style={styles.categoryText}>{spot.category}</Text>
             </View>
           )}
-          {/* Long-press hint (only visible when there are cluster posts) */}
+          {/* Video badge */}
+          {spot.media_type === 'video' && (
+            <View style={styles.videoBadge}>
+              <Ionicons name="videocam" size={13} color="#fff" />
+              <Text style={styles.videoBadgeText}>Video</Text>
+            </View>
+          )}
+          {/* Long-press hint */}
           {spottedHere.length > 0 && (
             <View style={styles.clusterHint}>
-              <Text style={styles.clusterHintText}>📍 {spottedHere.length + 1} posts here · hold to see all
-              </Text>
+              <Text style={styles.clusterHintText}>📍 {spottedHere.length + 1} posts here · hold to see all</Text>
+            </View>
+          )}
+          {/* Tap-to-expand hint */}
+          {spot.media_type !== 'video' && (
+            <View style={styles.tapHint} pointerEvents="none">
+              <Ionicons name="expand-outline" size={18} color="rgba(255,255,255,0.5)" />
             </View>
           )}
         </View>
@@ -568,6 +609,39 @@ export default function PostDetailScreen() {
           </TouchableOpacity>
         </View>
       </View>
+      {/* ── Fullscreen image/video modal (tap on image) ── */}
+      <Modal visible={showFullscreen} transparent animationType="none" onRequestClose={closeFullscreen}>
+        <Animated.View
+          style={[styles.fsBackdrop, { opacity: fsAnim }]}
+        >
+          <TouchableOpacity
+            style={StyleSheet.absoluteFillObject}
+            activeOpacity={1}
+            onPress={closeFullscreen}
+          />
+          {spot?.media_type === 'video' ? (
+            <Animated.View style={[styles.fsImage, { transform: [{ scale: fsAnim.interpolate({ inputRange: [0, 1], outputRange: [0.88, 1] }) }] }]}>
+              <Video
+                source={{ uri: spot.media_url }}
+                style={{ width: '100%', height: '100%' }}
+                resizeMode={ResizeMode.CONTAIN}
+                shouldPlay
+                isLooping
+                isMuted={false}
+              />
+            </Animated.View>
+          ) : (
+            <Animated.Image
+              source={{ uri: spot?.media_url }}
+              style={[styles.fsImage, { transform: [{ scale: fsAnim.interpolate({ inputRange: [0, 1], outputRange: [0.88, 1] }) }] }]}
+              resizeMode="contain"
+            />
+          )}
+          <TouchableOpacity style={styles.fsCloseBtn} onPress={closeFullscreen}>
+            <Ionicons name="close" size={24} color="#FFFFFF" />
+          </TouchableOpacity>
+        </Animated.View>
+      </Modal>
       {/* ── Cluster modal (long-press on image) ── */}
       <Modal visible={showCluster} transparent animationType="none" onRequestClose={closeCluster}>
         <TouchableOpacity style={styles.clusterBackdrop} activeOpacity={1} onPress={closeCluster} />
@@ -733,6 +807,23 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     textTransform: 'uppercase',
     letterSpacing: 0.5,
+  },
+  videoBadge: {
+    position: 'absolute',
+    top: 14,
+    right: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(255,59,48,0.85)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 20,
+  },
+  videoBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
   },
   clusterHint: {
     position: 'absolute',
@@ -1185,5 +1276,35 @@ const styles = StyleSheet.create({
     color: '#EC4899',
     fontSize: 11,
     fontWeight: '700',
+  },
+
+  // Fullscreen image
+  fsBackdrop: {
+    flex: 1,
+    backgroundColor: '#000000',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  fsImage: {
+    width: '100%',
+    height: '80%',
+  },
+  fsCloseBtn: {
+    position: 'absolute',
+    top: 52,
+    right: 16,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+
+  // Tap hint icon in image corner
+  tapHint: {
+    position: 'absolute',
+    bottom: 12,
+    right: 12,
   },
 });

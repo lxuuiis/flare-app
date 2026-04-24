@@ -108,6 +108,146 @@ function enrichRootWithCluster(root, children) {
   };
 }
 
+// ── GET /spots/feed ──────────────────────────────────────────────────────────
+// Smart ranked feed: engagement × recency × proximity × social boost
+// Params: userId, lat, lng, limit (default 20), seen (comma-separated IDs)
+router.get('/feed', async (req, res) => {
+  try {
+    const userId = parseMaybeInt(req.query.userId);
+    const lat = parseFloat(req.query.lat);
+    const lng = parseFloat(req.query.lng);
+    const limit = Math.min(parseMaybeInt(req.query.limit) || 20, 50);
+    const seenIds = new Set(
+      (req.query.seen || '').split(',').map(Number).filter(Boolean)
+    );
+    const hasLocation = Number.isFinite(lat) && Number.isFinite(lng);
+
+    // 1. Resolve friend IDs
+    let friendIds = [];
+    if (userId) {
+      const { data: friendships } = await supabase
+        .from('friendships')
+        .select('requester, addressee')
+        .eq('status', 'accepted')
+        .or(`requester.eq.${userId},addressee.eq.${userId}`);
+      friendIds = (friendships || []).map((f) =>
+        f.requester === userId ? f.addressee : f.requester
+      );
+    }
+    const friendSet = new Set(friendIds);
+
+    // 2. Fetch eligible spots (last 7 days, root posts only)
+    const sevenDaysAgo = Math.floor(Date.now() / 1000) - 7 * 24 * 3600;
+    let query = supabase
+      .from('spots')
+      .select('*, users!user_id(id, username, display_name, avatar_emoji)')
+      .is('parent_spot_id', null)
+      .gte('created_at', sevenDaysAgo)
+      .limit(400);
+
+    if (userId && friendIds.length > 0) {
+      query = query.or(
+        `visibility.eq.0,and(visibility.eq.1,user_id.in.(${friendIds.join(',')})),user_id.eq.${userId}`
+      );
+    } else if (userId) {
+      query = query.or(`visibility.eq.0,user_id.eq.${userId}`);
+    } else {
+      query = query.eq('visibility', 0);
+    }
+
+    const { data: rows, error } = await query;
+    if (error) return res.status(500).json({ error: 'Failed to load feed' });
+
+    const nowSec = Date.now() / 1000;
+    const spots = (rows || []).map(formatSpotRow);
+
+    // 3. Score each spot
+    const scored = spots.map((spot) => {
+      const createdSec = typeof spot.created_at === 'number'
+        ? spot.created_at
+        : new Date(spot.created_at).getTime() / 1000;
+      const ageHours = Math.max((nowSec - createdSec) / 3600, 0.1);
+
+      // Engagement: weighted sum of interactions
+      const engagement =
+        (spot.like_count || 0) * 3 +
+        (spot.comment_count || 0) * 2 +
+        (spot.spotted_count || 0) * 4;
+
+      // Velocity: likes per hour → trending signal
+      const velocity = (spot.like_count || 0) / ageHours;
+
+      // Recency decay: exponential, half-life 36 hours
+      const recency = Math.exp(-ageHours / 36);
+
+      // Proximity boost
+      let proximityBoost = 1.0;
+      let distKm = null;
+      if (hasLocation) {
+        distKm = haversineMeters(lat, lng, spot.lat, spot.lng) / 1000;
+        if (distKm < 0.5) proximityBoost = 3.0;
+        else if (distKm < 1) proximityBoost = 2.5;
+        else if (distKm < 5) proximityBoost = 1.8;
+        else if (distKm < 20) proximityBoost = 1.3;
+      }
+
+      // Social boost: friends ranked up, own posts slightly deprioritized
+      const isFriend = friendSet.has(spot.user_id);
+      const isOwn = spot.user_id === userId;
+      const socialBoost = isOwn ? 0.3 : isFriend ? 1.8 : 1.0;
+
+      // Already seen → push near bottom
+      const seenPenalty = seenIds.has(spot.id) ? 0.05 : 1.0;
+
+      const finalScore =
+        (engagement + velocity * 5) * recency * proximityBoost * socialBoost * seenPenalty;
+
+      return { ...spot, _score: finalScore, _dist_km: distKm, _is_friend: isFriend };
+    });
+
+    // 4. Sort by score descending
+    scored.sort((a, b) => b._score - a._score);
+
+    // 5. Diversity pass: max 2 posts per author in the final feed
+    const result = [];
+    const authorCount = {};
+    const overflow = [];
+    for (const spot of scored) {
+      const count = authorCount[spot.user_id] || 0;
+      if (count < 2) {
+        result.push(spot);
+        authorCount[spot.user_id] = count + 1;
+      } else {
+        overflow.push(spot);
+      }
+      if (result.length >= limit) break;
+    }
+    // Fill remaining slots with overflow if needed
+    for (const spot of overflow) {
+      if (result.length >= limit) break;
+      result.push(spot);
+    }
+
+    // 6. Attach liked status
+    if (userId && result.length > 0) {
+      const { data: likedRows } = await supabase
+        .from('spot_likes')
+        .select('spot_id')
+        .in('spot_id', result.map((s) => s.id))
+        .eq('user_id', userId);
+      const likedSet = new Set((likedRows || []).map((r) => r.spot_id));
+      result.forEach((s) => { s.liked = likedSet.has(s.id); });
+    } else {
+      result.forEach((s) => { s.liked = false; });
+    }
+
+    return res.json(result);
+  } catch (err) {
+    console.error('GET /spots/feed failed:', err);
+    return res.status(500).json({ error: 'Failed to load feed' });
+  }
+});
+
 // ── GET /spots ────────────────────────────────────────────────────────────────
 router.get('/', async (req, res) => {
   try {
@@ -392,12 +532,40 @@ router.get('/:id', async (req, res) => {
       .eq('parent_spot_id', spotId)
       .order('created_at', { ascending: true });
 
+    // Also find nearby spots (within 50m) that aren't children via parent_spot_id
+    // This covers client-side-clustered posts that share a location
+    let nearbyRows = [];
+    if (spot.lat != null && spot.lng != null) {
+      const RADIUS = 50; // meters
+      const latDelta = RADIUS / 111320;
+      const lngDelta = RADIUS / (111320 * Math.cos(spot.lat * Math.PI / 180));
+      const { data: nr } = await supabase
+        .from('spots')
+        .select('*, users!user_id(id, username, display_name, avatar_emoji)')
+        .neq('id', spotId)
+        .is('parent_spot_id', null) // don't double-count explicit children
+        .gte('lat', spot.lat - latDelta)
+        .lte('lat', spot.lat + latDelta)
+        .gte('lng', spot.lng - lngDelta)
+        .lte('lng', spot.lng + lngDelta);
+      nearbyRows = (nr || []).filter(r =>
+        haversineMeters(spot.lat, spot.lng, r.lat, r.lng) <= RADIUS
+      );
+    }
+
     if (spottedError) {
       console.error('spotted_here query failed:', spottedError);
       spot.spotted_here = [];
     } else {
+      // Merge explicit children + nearby spots, deduplicate by id
+      const seen = new Set();
+      const allSpotted = [...(spottedRows || []), ...nearbyRows].filter(r => {
+        if (seen.has(r.id)) return false;
+        seen.add(r.id);
+        return true;
+      });
       // Sort by score desc, attach cluster_score + is_cluster_leader
-      const spottedFormatted = (spottedRows || []).map(formatSpotRow);
+      const spottedFormatted = allSpotted.map(formatSpotRow);
       const rootClusterScore = spotScore(spot);
       const allScores = [rootClusterScore, ...spottedFormatted.map(spotScore)];
       const maxScore = Math.max(...allScores);

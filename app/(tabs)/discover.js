@@ -10,9 +10,9 @@ import {
   RefreshControl,
   Image,
   PanResponder,
-  Vibration,
   Animated,
 } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams } from 'expo-router';
@@ -65,19 +65,15 @@ const FeedCard = React.memo(function FeedCard({ item, liked, insets, user, avata
   const holdProgress = useRef(new Animated.Value(0)).current;
 
   function handlePressIn() {
-    // Gentle scale-down
     Animated.spring(scaleAnim, { toValue: 0.975, useNativeDriver: true, tension: 200, friction: 10 }).start();
-    // Hold progress ring fill
-    Animated.timing(holdProgress, { toValue: 1, duration: 2800, useNativeDriver: false }).start();
-    // Three haptic ticks at 1s, 2s, 2.8s then navigate
-    longPressTimer.current = setTimeout(() => { Vibration.vibrate(30); }, 900);
+    Animated.timing(holdProgress, { toValue: 1, duration: 600, useNativeDriver: false }).start();
     longPressTimer.current = [
-      setTimeout(() => Vibration.vibrate(30), 900),
-      setTimeout(() => Vibration.vibrate(30), 1800),
+      setTimeout(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light), 200),
+      setTimeout(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium), 400),
       setTimeout(() => {
-        Vibration.vibrate([0, 40, 60, 40, 60, 80]);
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         onLongPress();
-      }, 2800),
+      }, 600),
     ];
   }
 
@@ -188,23 +184,27 @@ const FeedCard = React.memo(function FeedCard({ item, liked, insets, user, avata
 
 export default function DiscoverScreen() {
   const router = useRouter();
-  const { spots, likeSpot, refreshSpots } = useSpots();
+  const { likeSpot } = useSpots();
   const { user, avatarUri } = useAuth();
   const insets = useSafeAreaInsets();
 
   const [feedSpots, setFeedSpots] = useState([]);
   const [userLocation, setUserLocation] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [likedIds, setLikedIds] = useState(new Set());
   const { focusId } = useLocalSearchParams();
   const feedListRef = useRef(null);
+  // Track seen spot IDs so they get deprioritized on next fetch
+  const seenIdsRef = useRef(new Set());
+  const fetchingRef = useRef(false);
 
-  // Swipe left → back to map
+  // Swipe right → back to map
   const swipePan = useRef(PanResponder.create({
     onMoveShouldSetPanResponder: (_, g) =>
       Math.abs(g.dx) > Math.abs(g.dy) * 1.5 && Math.abs(g.dx) > 12,
     onPanResponderRelease: (_, g) => {
-      if (g.dx < -60 && Math.abs(g.dy) < 100) {
+      if (g.dx > 60 && Math.abs(g.dy) < 100) {
         router.replace('/');
       }
     },
@@ -219,38 +219,85 @@ export default function DiscoverScreen() {
     })();
   }, []);
 
-  useEffect(() => {
-    if (spots.length > 0) {
-      const scored = spots.map((s, i) => {
-        const dist = userLocation
-          ? haversine(userLocation.latitude, userLocation.longitude, s.lat, s.lng)
-          : 0;
-        const score = (s.like_count * 2) + ((s.comment_count || 0) * 1.5) - (dist * 0.3);
-        return {
-          ...s,
-          score,
-          dist: dist.toFixed(1),
-          mockImage: s.media_url || MOCK_IMAGES[i % MOCK_IMAGES.length],
+  // Fetch feed from smart ranking API
+  const fetchFeed = useCallback(async (reset = false, pinnedId = null) => {
+    if (fetchingRef.current) return;
+    fetchingRef.current = true;
+    try {
+      if (reset) seenIdsRef.current = new Set();
+      const seenParam = [...seenIdsRef.current].slice(0, 200).join(',');
+      const params = new URLSearchParams({ limit: '20' });
+      if (user?.id) params.append('userId', String(user.id));
+      if (userLocation) {
+        params.append('lat', String(userLocation.latitude));
+        params.append('lng', String(userLocation.longitude));
+      }
+      if (seenParam) params.append('seen', seenParam);
+
+      // Fetch ranked feed + optionally the pinned spot in parallel
+      const feedPromise = apiFetch(`/spots/feed?${params.toString()}`);
+      const pinnedPromise = pinnedId
+        ? apiFetch(`/spots/${pinnedId}${user?.id ? `?userId=${user.id}` : ''}`)
+        : Promise.resolve(null);
+
+      const [data, pinnedSpot] = await Promise.all([feedPromise, pinnedPromise]);
+
+      const enriched = (data || []).map((s, i) => ({
+        ...s,
+        dist: s._dist_km != null ? Number(s._dist_km).toFixed(1) : '?',
+        mockImage: s.media_url || MOCK_IMAGES[i % MOCK_IMAGES.length],
+      }));
+
+      // Prepend pinned spot at index 0, removing it from the rest if present
+      let finalFeed = enriched;
+      if (pinnedSpot && pinnedSpot.id) {
+        const pinDist = userLocation && pinnedSpot.lat
+          ? haversine(userLocation.latitude, userLocation.longitude, pinnedSpot.lat, pinnedSpot.lng).toFixed(1)
+          : '?';
+        const pinEnriched = {
+          ...pinnedSpot,
+          dist: pinDist,
+          mockImage: pinnedSpot.media_url || MOCK_IMAGES[0],
         };
-      });
-      scored.sort((a, b) => b.score - a.score);
-      setFeedSpots(scored);
+        finalFeed = [
+          pinEnriched,
+          ...enriched.filter((s) => s.id !== pinnedSpot.id),
+        ];
+      }
+
+      if (reset) {
+        setFeedSpots(finalFeed);
+      } else {
+        setFeedSpots((prev) => {
+          const existingIds = new Set(prev.map((s) => s.id));
+          return [...prev, ...finalFeed.filter((s) => !existingIds.has(s.id))];
+        });
+      }
+      finalFeed.forEach((s) => seenIdsRef.current.add(s.id));
+    } catch (e) {
+      console.error('fetchFeed failed', e);
+    } finally {
+      fetchingRef.current = false;
     }
-  }, [spots, userLocation]);
+  }, [user, userLocation]);
+
+  // Initial load — if focusId present, pin that spot first
+  useEffect(() => {
+    fetchFeed(true, focusId ? String(focusId) : null);
+  }, [userLocation]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await refreshSpots();
+    await fetchFeed(true);
     setRefreshing(false);
-  }, [refreshSpots]);
+  }, [fetchFeed]);
 
-  useEffect(() => {
-    if (!focusId || feedSpots.length === 0) return;
-    const idx = feedSpots.findIndex(s => String(s.id) === String(focusId));
-    if (idx >= 0) {
-      setTimeout(() => feedListRef.current?.scrollToIndex({ index: idx, animated: false }), 120);
-    }
-  }, [feedSpots, focusId]);
+  const onEndReached = useCallback(async () => {
+    if (loadingMore) return;
+    setLoadingMore(true);
+    await fetchFeed(false);
+    setLoadingMore(false);
+  }, [loadingMore, fetchFeed]);
 
   function toggleLike(spot) {
     setLikedIds(prev => {
@@ -306,6 +353,9 @@ export default function DiscoverScreen() {
         getItemLayout={(_, index) => ({ length: H, offset: H * index, index })}
         onScrollToIndexFailed={() => {}}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#7C3AED" />}
+        onEndReached={onEndReached}
+        onEndReachedThreshold={0.4}
+        ListFooterComponent={loadingMore ? <ActivityIndicator color="#7C3AED" style={{ paddingVertical: 20 }} /> : null}
       />
     </View>
   );

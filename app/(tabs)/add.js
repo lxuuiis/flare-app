@@ -1,11 +1,12 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useFocusEffect } from 'expo-router';
 import {
-  View, Text, StyleSheet, TouchableOpacity,
+  View, Text, StyleSheet, TouchableOpacity, Pressable,
   TextInput, ScrollView, KeyboardAvoidingView,
   Platform, Image, ActivityIndicator, Animated, Dimensions,
 } from 'react-native';
-import { CameraView, useCameraPermissions } from 'expo-camera';
+import { CameraView, useCameraPermissions, useMicrophonePermissions } from 'expo-camera';
+import { Video, ResizeMode } from 'expo-av';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
 import * as Location from 'expo-location';
 import { Ionicons } from '@expo/vector-icons';
@@ -39,9 +40,14 @@ export default function AddScreen() {
   const { addSpot } = useSpots();
   const insets = useSafeAreaInsets();
   const [permission, requestPermission] = useCameraPermissions();
+  const [micPermission, requestMicPermission] = useMicrophonePermissions();
 
   const [step, setStep] = useState('camera'); // 'camera' | 'preview' | 'form' | 'success'
   const [photoUri, setPhotoUri] = useState(null);
+  const [mediaMode, setMediaMode] = useState('photo'); // 'photo' | 'video'
+  const [videoUri, setVideoUri] = useState(null);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0); // 0-15
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState('vibe');
@@ -63,12 +69,22 @@ export default function AddScreen() {
 
   const cameraRef = useRef(null);
   const isCapturing = useRef(false);
+  const isRecordingRef = useRef(false);
+  const recordPressTimer = useRef(null);
+  const recordTickInterval = useRef(null);
+  const recordStartTime = useRef(0);
+  const stopWhenReady = useRef(false);
+  const recordProgressAnim = useRef(new Animated.Value(0)).current;
   const pinchStartZoom = useRef(0);
   const successScale = useRef(new Animated.Value(0)).current;
   const successOpacity = useRef(new Animated.Value(0)).current;
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const anonKnob = useRef(new Animated.Value(0)).current;
   const closeFriendsKnob = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    requestMicPermission();
+  }, []);
 
   useEffect(() => {
     (async () => {
@@ -122,6 +138,13 @@ export default function AddScreen() {
   function resetForm() {
     setStep('camera');
     setPhotoUri(null);
+    setVideoUri(null);
+    setMediaMode('photo');
+    setIsRecording(false);
+    isRecordingRef.current = false;
+    setRecordSeconds(0);
+    recordProgressAnim.setValue(0);
+    clearInterval(recordTickInterval.current);
     setTitle('');
     setDescription('');
     setCategory('vibe');
@@ -177,12 +200,87 @@ export default function AddScreen() {
     try {
       const photo = await cameraRef.current.takePictureAsync({ quality: 0.85, base64: false });
       setPhotoUri(photo.uri);
+      setMediaMode('photo');
       setStep('preview');
     } catch (e) {
       setError('Failed to take photo');
     } finally {
       isCapturing.current = false;
     }
+  }
+
+  async function startRecording() {
+    if (!cameraRef.current || isCapturing.current) return;
+    stopWhenReady.current = false;
+    isCapturing.current = true;
+    isRecordingRef.current = true;
+    recordStartTime.current = Date.now();
+    setIsRecording(true);
+    setRecordSeconds(0);
+    recordProgressAnim.setValue(0);
+    Animated.timing(recordProgressAnim, {
+      toValue: 1,
+      duration: 15000,
+      useNativeDriver: false,
+    }).start();
+    recordTickInterval.current = setInterval(() => {
+      setRecordSeconds(s => s + 1);
+    }, 1000);
+    try {
+      const result = await cameraRef.current.recordAsync({ maxDuration: 15 });
+      if (result?.uri) {
+        setVideoUri(result.uri);
+        setMediaMode('video');
+        setStep('preview');
+      }
+    } catch (e) {
+      // ignore – user stopped or permission issue
+    } finally {
+      isCapturing.current = false;
+      isRecordingRef.current = false;
+      stopWhenReady.current = false;
+      setIsRecording(false);
+      setRecordSeconds(0);
+      recordProgressAnim.setValue(0);
+      clearInterval(recordTickInterval.current);
+    }
+  }
+
+  function stopRecording() {
+    if (!isRecordingRef.current) return;
+    // Ensure at least 600ms of recording so the native layer has time to start
+    const elapsed = Date.now() - recordStartTime.current;
+    const minMs = 600;
+    if (elapsed < minMs) {
+      stopWhenReady.current = true;
+      setTimeout(() => {
+        if (stopWhenReady.current && cameraRef.current) {
+          cameraRef.current.stopRecording();
+        }
+      }, minMs - elapsed);
+    } else {
+      cameraRef.current?.stopRecording();
+    }
+  }
+
+  function handleShutterPressIn() {
+    // Hold 400ms → start video recording
+    recordPressTimer.current = setTimeout(() => {
+      recordPressTimer.current = null;
+      startRecording();
+    }, 400);
+  }
+
+  function handleShutterPressOut() {
+    if (recordPressTimer.current) {
+      // Released before 400ms → quick tap → take photo
+      clearTimeout(recordPressTimer.current);
+      recordPressTimer.current = null;
+      takePicture();
+      return;
+    }
+    // Released after recording triggered → stop recording
+    stopRecording();
   }
 
   async function handlePost() {
@@ -193,12 +291,12 @@ export default function AddScreen() {
     setError(null);
     setLoading(true);
     try {
-      const mediaUrl = photoUri || `https://picsum.photos/seed/${Math.floor(Math.random() * 99999)}/800/1422`;
+      const mediaUrl = videoUri || photoUri || `https://picsum.photos/seed/${Math.floor(Math.random() * 99999)}/800/1422`;
       const body = {
         title: title.trim(),
         description: description.trim(),
         media_url: mediaUrl,
-        media_type: 'image',
+        media_type: mediaMode === 'video' ? 'video' : 'image',
         lat: location?.lat ?? null,
         lng: location?.lng ?? null,
         category,
@@ -254,6 +352,7 @@ export default function AddScreen() {
             facing={facing}
             flash={flash}
             zoom={zoomValue}
+            mode="video"
           />
         </GestureDetector>
 
@@ -301,10 +400,47 @@ export default function AddScreen() {
 
           {/* Shutter row */}
           <View style={styles.camBottom}>
-            <TouchableOpacity style={styles.shutterBtn} onPress={takePicture} activeOpacity={0.85}>
-              <View style={styles.shutterInner} />
-            </TouchableOpacity>
+            {/* Recording progress ring */}
+            <View style={styles.shutterWrapper}>
+              {isRecording && (
+                <Animated.View
+                  style={[
+                    styles.recordRing,
+                    {
+                      borderTopColor: recordProgressAnim.interpolate({
+                        inputRange: [0, 0.25, 0.5, 0.75, 1],
+                        outputRange: ['#FF3B30', '#FF3B30', '#FF3B30', '#FF3B30', '#FF3B30'],
+                      }),
+                      opacity: 1,
+                      transform: [{
+                        rotate: recordProgressAnim.interpolate({
+                          inputRange: [0, 1],
+                          outputRange: ['0deg', '360deg'],
+                        }),
+                      }],
+                    },
+                  ]}
+                />
+              )}
+              <Pressable
+                style={[styles.shutterBtn, isRecording && styles.shutterBtnRecording]}
+                onPressIn={handleShutterPressIn}
+                onPressOut={handleShutterPressOut}
+              >
+                {isRecording ? (
+                  <View style={styles.shutterStop}>
+                    <Text style={styles.recordCountdown}>{15 - recordSeconds}</Text>
+                  </View>
+                ) : (
+                  <View style={styles.shutterInner} />
+                )}
+              </Pressable>
+            </View>
           </View>
+          {/* Hold hint */}
+          <Text style={styles.shutterHint}>
+            {isRecording ? '🔴 Aufnahme läuft – loslassen zum Speichern' : 'Tippen = Foto · Halten = Video (15s)'}
+          </Text>
         </View>
       </View>
     );
@@ -312,28 +448,51 @@ export default function AddScreen() {
 
   // -- PREVIEW SCREEN
   if (step === 'preview') {
+    const isVideo = mediaMode === 'video' && videoUri;
     return (
       <View style={{ flex: 1, backgroundColor: '#06060B' }}>
-        <Image source={{ uri: photoUri }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
+        {isVideo ? (
+          <Video
+            source={{ uri: videoUri }}
+            style={StyleSheet.absoluteFillObject}
+            resizeMode={ResizeMode.COVER}
+            shouldPlay
+            isLooping
+            isMuted={false}
+          />
+        ) : (
+          <Image source={{ uri: photoUri }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
+        )}
+
+        {/* Video badge */}
+        {isVideo && (
+          <View style={styles.videoBadge}>
+            <Ionicons name="videocam" size={14} color="#fff" />
+            <Text style={styles.videoBadgeText}>Video</Text>
+          </View>
+        )}
 
         {/* Top */}
         <View style={[styles.camHeader, { paddingTop: insets.top + 8 }]}>
-          <TouchableOpacity onPress={() => setStep('camera')}>
+          <TouchableOpacity onPress={() => { setStep('camera'); setVideoUri(null); setMediaMode('photo'); }}>
             <Ionicons name="arrow-back" size={26} color="#fff" />
           </TouchableOpacity>
-          <Text style={styles.camTitle}>Preview</Text>
+          <Text style={styles.camTitle}>Vorschau</Text>
           <View style={{ width: 28 }} />
         </View>
 
         {/* Bottom */}
         <View style={[styles.camBottomWrapper, { paddingBottom: insets.bottom + 24 }]}>
           <View style={[styles.camBottom, { gap: 16 }]}>
-            <TouchableOpacity style={styles.retakeBtn} onPress={() => setStep('camera')}>
+            <TouchableOpacity
+              style={styles.retakeBtn}
+              onPress={() => { setStep('camera'); setVideoUri(null); setMediaMode('photo'); }}
+            >
               <Ionicons name="camera-reverse-outline" size={20} color="#fff" />
-              <Text style={styles.retakeBtnText}>Retake</Text>
+              <Text style={styles.retakeBtnText}>Neu</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.usePhotoBtn} onPress={() => setStep('form')}>
-              <Text style={styles.usePhotoBtnText}>Use Photo</Text>
+              <Text style={styles.usePhotoBtnText}>{isVideo ? 'Video verwenden' : 'Foto verwenden'}</Text>
               <Ionicons name="arrow-forward" size={20} color="#fff" />
             </TouchableOpacity>
           </View>
@@ -345,9 +504,13 @@ export default function AddScreen() {
   // -- SUCCESS SCREEN
   if (step === 'success') {
     const isSpotted = !!nearbySpot;
+    const successMedia = videoUri || photoUri;
     return (
       <View style={[styles.container, styles.center, { backgroundColor: '#06060B' }]}>
-        {photoUri && (
+        {successMedia && (
+          <Image source={{ uri: videoUri ? undefined : photoUri }} style={styles.successBg} resizeMode="cover" blurRadius={20} />
+        )}
+        {photoUri && !videoUri && (
           <Image source={{ uri: photoUri }} style={styles.successBg} resizeMode="cover" blurRadius={20} />
         )}
         <View style={styles.successOverlay} />
@@ -368,9 +531,18 @@ export default function AddScreen() {
               </Text>
             </View>
           )}
-          {photoUri && (
+          {videoUri ? (
+            <Video
+              source={{ uri: videoUri }}
+              style={styles.successThumb}
+              resizeMode={ResizeMode.COVER}
+              shouldPlay
+              isLooping
+              isMuted
+            />
+          ) : photoUri ? (
             <Image source={{ uri: photoUri }} style={styles.successThumb} resizeMode="cover" />
-          )}
+          ) : null}
         </Animated.View>
       </View>
     );
@@ -389,12 +561,23 @@ export default function AddScreen() {
             <View style={{ width: 28 }} />
           </View>
 
-          {photoUri && (
+          {(videoUri || photoUri) && (
             <View style={styles.photoStrip}>
-              <Image source={{ uri: photoUri }} style={styles.photoStripImg} resizeMode="cover" />
-              <TouchableOpacity style={styles.photoStripRetake} onPress={() => setStep('camera')}>
+              {mediaMode === 'video' && videoUri ? (
+                <Video
+                  source={{ uri: videoUri }}
+                  style={styles.photoStripImg}
+                  resizeMode={ResizeMode.COVER}
+                  shouldPlay
+                  isLooping
+                  isMuted
+                />
+              ) : (
+                <Image source={{ uri: photoUri }} style={styles.photoStripImg} resizeMode="cover" />
+              )}
+              <TouchableOpacity style={styles.photoStripRetake} onPress={() => { setStep('camera'); setVideoUri(null); setMediaMode('photo'); }}>
                 <Ionicons name="camera-reverse-outline" size={16} color="#fff" />
-                <Text style={{ color: '#fff', fontSize: 12, marginLeft: 4 }}>Retake</Text>
+                <Text style={{ color: '#fff', fontSize: 12, marginLeft: 4 }}>Neu</Text>
               </TouchableOpacity>
             </View>
           )}
@@ -639,6 +822,44 @@ const styles = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center',
     shadowColor: '#7C3AED', shadowOpacity: 0.4, shadowRadius: 12, elevation: 6,
   },
+  shutterBtnRecording: {
+    borderColor: '#FF3B30',
+    shadowColor: '#FF3B30',
+    shadowOpacity: 0.6,
+    shadowRadius: 16,
+  },
+  shutterWrapper: {
+    width: 92, height: 92,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  recordRing: {
+    position: 'absolute',
+    width: 88, height: 88, borderRadius: 44,
+    borderWidth: 3,
+    borderColor: 'transparent',
+    borderTopColor: '#FF3B30',
+  },
+  shutterStop: {
+    width: 36, height: 36, borderRadius: 8,
+    backgroundColor: '#FF3B30',
+    alignItems: 'center', justifyContent: 'center',
+  },
+  recordCountdown: {
+    color: '#fff', fontWeight: '900', fontSize: 16,
+  },
+  shutterHint: {
+    color: 'rgba(255,255,255,0.55)',
+    fontSize: 11, fontWeight: '500',
+    marginTop: 8, textAlign: 'center',
+  },
+  videoBadge: {
+    position: 'absolute', top: 90, left: 16,
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    backgroundColor: 'rgba(255,59,48,0.85)',
+    paddingHorizontal: 10, paddingVertical: 5, borderRadius: 20,
+    zIndex: 20,
+  },
+  videoBadgeText: { color: '#fff', fontWeight: '700', fontSize: 12 },
   shutterInner: { width: 60, height: 60, borderRadius: 30, backgroundColor: '#7C3AED' },
   retakeBtn: {
     flexDirection: 'row', alignItems: 'center', gap: 6,

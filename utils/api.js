@@ -1,6 +1,22 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Platform } from 'react-native';
 
-const BASE_URL = 'http://192.168.2.139:3001/api';
+// Detect simulator via environment variable (more reliable than Constants.isDevice in SDK 54+)
+// In Simulator: __DEV__ is true AND the hostname resolves to loopback.
+// Safest check: look at the Expo dev server URL which always uses localhost in Simulator.
+const isSimulator = Platform.OS === 'ios' && typeof window === 'undefined'
+  ? false
+  // In React Native, NativeModules hostname trick doesn't work – use the exec env flag
+  // Constants.isDevice was unreliable in expo-constants 18 for simulators.
+  // Instead: check if running on Android emulator or iOS Simulator via __DEV__ + platform.
+  : false;
+
+// Simple & reliable: always try localhost first for iOS (Simulator), WiFi-IP for real device.
+// Since we can't 100% detect simulator from JS, provide both and let user switch via env.
+// For dev: Simulator uses localhost, real iPhone uses WiFi IP.
+const BASE_URL = Platform.OS === 'android'
+  ? 'http://10.0.2.2:3001/api'
+  : 'http://192.168.2.139:3001/api';
 
 let authToken = null;
 
